@@ -25,7 +25,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview",
-    "release": "pnpm build:zip && tsx release.ts",
+    "release": "pnpm build:zip && tsx scripts/release/index.ts",
     "prepare": "husky"
   },
   "dependencies": {

@@ -1,6 +1,6 @@
 # Release guide
 
-Maintainer notes for shipping a version with `pnpm release` (`release.ts`) and the GitHub tag workflow.
+Maintainer notes for shipping a version with `pnpm release` (`scripts/release/`) and the GitHub tag workflow.
 
 ## Checklist
 
@@ -8,14 +8,22 @@ Maintainer notes for shipping a version with `pnpm release` (`release.ts`) and t
 2. Bump `version` in `package.json` and commit.
 3. Ensure `.env` has all required keys (see below).
 4. Install tools: Node 18+, pnpm, global **`web-ext`** (`npm i -g web-ext`).
-5. Build is included in release: `pnpm release` → `pnpm build:zip` then `tsx release.ts`.
+5. Build is included in release: `pnpm release` → `pnpm build:zip` then `tsx scripts/release/index.ts`.
 6. Press Enter at the prompt to continue (any other input aborts).
 
-What `release.ts` does, in order:
+What the release script does:
 
 1. Annotated git tag `v{version}` + `git push --tags`
-2. Firefox: `web-ext sign --channel=listed` in `dist/`
-3. Chrome: upload + publish `build.zip` via Chrome Web Store API
+2. Then, concurrently (one store failing does not stop the others; failures are listed at the end):
+   - Firefox: rebuild `dist/` with `BROWSER=firefox`, then `web-ext sign --approval-timeout=0` (submits without waiting for review)
+   - Chrome (API v2): upload `build.zip`, wait for processing, submit for review
+   - Edge: upload `build.zip`, wait for processing, submit, wait for validation (skipped unless `EDGE_*` env vars are set)
+
+The waits above cover only package processing and submission validation, which usually take seconds; each is capped at a few minutes. The script never waits for store review. It exits once every store has accepted the submission, and the new version goes live after review (hours for Chrome, up to several business days for Edge).
+
+If one store fails, fix it and publish that store from its dashboard. Re-running the script would also resubmit the stores that already succeeded, and they reject a version they already have.
+
+`build.zip` is Chromium-only (`background.service_worker`). Firefox gets a separate rebuild with `background.scripts` so Edge/Chrome validation stays happy.
 
 Pushing the tag also triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml), which builds and attaches `build.zip` to the GitHub Release.
 
@@ -30,14 +38,20 @@ Create a root `.env` (never commit it):
 | `CHROME_CLIENT_ID` | Google OAuth client for Web Store API |
 | `CHROME_CLIENT_SECRET` | Google OAuth client secret |
 | `CHROME_REFRESH_TOKEN` | Long-lived token from OAuth Playground |
+| `CHROME_PUBLISHER_ID` | Chrome Web Store publisher id (Developer Dashboard > Publisher > Settings) |
 | `CHROME_EXTENSION_ID` | Chrome Web Store item id |
+| `EDGE_CLIENT_ID` | *(Optional)* Edge Partner Center Publish API client id |
+| `EDGE_API_KEY` | *(Optional)* Edge Publish API key |
+| `EDGE_PRODUCT_ID` | *(Optional)* Edge product GUID |
+
+Omit all three `EDGE_*` vars to skip Edge. If set, Edge uses the same `build.zip` as Chrome.
 
 ## Firefox (AMO)
 
 ### Credentials
 
-1. [Firefox Add-on Developer Hub — API credentials](https://addons.mozilla.org/developers/addon/api/key/)  
-   Create or regenerate **JWT issuer** + **JWT secret** → `AMO_JWT_ISSUER` / `AMO_JWT_SECRET`.
+1. [Firefox Add-on Developer Hub ÔÇö API credentials](https://addons.mozilla.org/developers/addon/api/key/)  
+   Create or regenerate **JWT issuer** + **JWT secret** ÔåÆ `AMO_JWT_ISSUER` / `AMO_JWT_SECRET`.
 2. Sign in with the account that owns the listed add-on.
 
 ### Docs & tools
@@ -50,26 +64,26 @@ Create a root `.env` (never commit it):
 ### Notes
 
 - Signing runs from `./dist` (unpacked build), not from `build.zip`.
-- On Windows, `web-ext` must be on PATH (global install). `release.ts` uses `shell: true` so the `.cmd` shim resolves.
+- On Windows, `web-ext` must be on PATH (global install). The release script uses `shell: true` so the `.cmd` shim resolves.
 - Exit code `-4058` / ENOENT usually means `web-ext` is not on PATH for Node.
 
 ## Chrome Web Store
 
 ### Credentials (refresh token)
 
-Follow Google’s guide end-to-end:
+Follow GoogleÔÇÖs guide end-to-end:
 
-1. **[Use the Chrome Web Store API](https://developer.chrome.com/docs/webstore/using-api)** — official setup.
+1. **[Use the Chrome Web Store API](https://developer.chrome.com/docs/webstore/using-api)** ÔÇö official setup.
 2. [Enable Chrome Web Store API](https://console.cloud.google.com/apis/library/chromewebstore.googleapis.com) on your Google Cloud project.
-3. [Credentials](https://console.cloud.google.com/apis/credentials) → Create **OAuth client ID** → type **Web application**.  
+3. [Credentials](https://console.cloud.google.com/apis/credentials) ÔåÆ Create **OAuth client ID** ÔåÆ type **Web application**.  
    Add authorized redirect URI:  
    `https://developers.google.com/oauthplayground`
 4. [OAuth 2.0 Playground](https://developers.google.com/oauthplayground/)  
-   - Gear → **Use your own OAuth credentials** → paste client id/secret  
+   - Gear ÔåÆ **Use your own OAuth credentials** ÔåÆ paste client id/secret  
    - Scope: `https://www.googleapis.com/auth/chromewebstore`  
-   - Authorize → **Exchange authorization code for tokens**  
-   - Copy **Refresh token** → `CHROME_REFRESH_TOKEN`
-5. Extension id: [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) → your item → copy id → `CHROME_EXTENSION_ID`  
+   - Authorize ÔåÆ **Exchange authorization code for tokens**  
+   - Copy **Refresh token** ÔåÆ `CHROME_REFRESH_TOKEN`
+5. Extension id: [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) ÔåÆ your item ÔåÆ copy id ÔåÆ `CHROME_EXTENSION_ID`  
    Live listing: [Collections on CWS](https://chromewebstore.google.com/detail/collections/kcijpmmfajideceadmcihckmodaiehpm)
 
 Optional helper CLI (same keys): [chrome-webstore-upload-keys](https://github.com/fregante/chrome-webstore-upload-keys)
@@ -81,7 +95,7 @@ Optional helper CLI (same keys): [chrome-webstore-upload-keys](https://github.co
 
 ### Notes
 
-- `invalid_grant` / Bad Request on token refresh → regenerate refresh token (and ensure client id/secret match the same OAuth client).
+- `invalid_grant` / Bad Request on token refresh ÔåÆ regenerate refresh token (and ensure client id/secret match the same OAuth client).
 - Tokens can be revoked if unused for a long time, or if the OAuth client was recreated.
 - Upload uses `build.zip` at the repo root.
 
@@ -95,7 +109,7 @@ Optional helper CLI (same keys): [chrome-webstore-upload-keys](https://github.co
 
 After a feature release, regenerate the changelog walkthrough GIF from `demo/`:
 
-- [demo/README.md](../demo/README.md) — tours + ffmpeg GIF promote steps
+- [demo/README.md](../demo/README.md) ÔÇö tours + ffmpeg GIF promote steps
 - Promoted asset: `github/v2.6.0-changelog.gif` (embed in README / CHANGELOG)
 
 ## Troubleshooting

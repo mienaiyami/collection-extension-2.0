@@ -5,37 +5,25 @@ import { type PluginOption, defineConfig } from "vite";
 import packageJson from "./package.json";
 
 const isDev = process.env.NODE_ENV === "development";
+/** Firefox needs `scripts`; Chrome/Edge reject `scripts` alongside `service_worker`. */
+const isFirefox = process.env.BROWSER === "firefox";
 
-const manifest: chrome.runtime.ManifestV3 & {
-    // to support firefox
-    background: {
-        scripts: string[];
-    };
-} = {
+const manifest = {
     manifest_version: 3,
     name: packageJson.productName,
     author: packageJson.author.name,
     homepage_url: packageJson.author.url,
     version: packageJson.version,
     description: packageJson.description,
-    background: {
-        service_worker: "background.js",
-        scripts: ["background.js"],
-        type: "module",
-    },
-    // content_scripts: [
-    //     {
-    //         matches: ["<all_urls>"],
-    //         js: ["content.js"],
-    //     },
-    // ],
+    background: isFirefox
+        ? { scripts: ["background.js"], type: "module" }
+        : { service_worker: "background.js", type: "module" },
     action: {
         default_popup: "index.html",
     },
     side_panel: {
         default_path: "side_panel.html",
     },
-    //firefox support
     sidebar_action: {
         default_panel: "side_panel.html",
         default_title: "Collections",
@@ -78,7 +66,7 @@ const manifest: chrome.runtime.ManifestV3 & {
         48: "/icon48.png",
         128: "/icon128.png",
     },
-};
+} as chrome.runtime.ManifestV3;
 
 const manifestPlugin = (): PluginOption => {
     return {
@@ -97,10 +85,8 @@ const htmlDuplicationPlugin = (): PluginOption => {
         writeBundle(options, bundle) {
             const sidePanelHtmlPath = path.join(options.dir, "side_panel.html");
             const indexHtml = bundle["index.html"];
-            // need for typescript
             if (indexHtml.type !== "asset") throw new Error("index.html not found");
-            const indexHtmlContent = indexHtml.source;
-            writeFileSync(sidePanelHtmlPath, indexHtmlContent);
+            writeFileSync(sidePanelHtmlPath, indexHtml.source);
         },
     };
 };
