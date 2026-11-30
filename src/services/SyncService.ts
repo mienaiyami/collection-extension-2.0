@@ -1,3 +1,12 @@
+import { collectionStore } from "@/features/collections/storage/collection-store";
+import {
+    LIBRARY_STORAGE_VERSION,
+    STORAGE_VERSION_KEY,
+    SYNC_LIBRARY_NOT_UPDATED,
+    SYNC_LIBRARY_VERSION_MISMATCH,
+    decideSyncLibraryVersions,
+    planSyncLibraryWrite,
+} from "@/features/collections/storage/library-shape";
 import { getReaderProgressFromResponse_JSON, syncDataSchema, wait } from "@/utils";
 import browser from "webextension-polyfill";
 import { GoogleAuthService } from "./GoogleAuthService";
@@ -164,7 +173,12 @@ export class SyncService {
         }
     }
 
-    /** only returns null when remote not found or remote invalid */
+    /**
+     * Returns null when Drive has no sync file.
+     * An unreadable file throws so it is not replaced.
+     *
+     * @throws {Error} Message is {@link SYNC_LIBRARY_VERSION_MISMATCH} when the file cannot be parsed.
+     */
     static async downloadSyncData(): Promise<SyncData | null> {
         let retryCount = 0;
         const notFound = new Error("No syncData found on Google Drive");
@@ -204,12 +218,16 @@ export class SyncService {
                     return syncData;
                 } catch (error) {
                     console.error("Invalid syncData data", error);
-                    return null;
+                    // an unreadable file is not missing; uploading would replace it
+                    throw new Error(SYNC_LIBRARY_VERSION_MISMATCH);
                 }
             } catch (error) {
                 console.error(error);
                 if (error === notFound) {
                     return null;
+                }
+                if (error instanceof Error && error.message === SYNC_LIBRARY_VERSION_MISMATCH) {
+                    throw error;
                 }
                 retryCount++;
                 if (retryCount >= this.MAX_RETRIES || this.syncAbortController?.signal.aborted) {
@@ -469,11 +487,39 @@ export class SyncService {
             // its better to get the local data after remote data is fetched
             // so there is less chance of local data changing between the time of fetching remote data and merging
             const timestamp = Date.now();
-            const { collectionData = [], deletedCollectionData = [] } =
-                (await browser.storage.local.get(["collectionData", "deletedCollectionData"])) as {
-                    collectionData: Collection[];
-                    deletedCollectionData: DeletedCollection[];
+            /*
+             * Clone inside the queue. loadAll returns the live cache, and later edits mutate
+             * those objects in place. A shared reference would let a local edit change the
+             * merge after it was calculated, or let the merge write overwrite that edit.
+             * The version gate runs here, after migration, so a blob that is still
+             * authoritative cannot upload or accept a file written by another version.
+             */
+            const snapshot = await collectionStore.run(async () => {
+                const versionRoot = (await browser.storage.local.get(STORAGE_VERSION_KEY)) as {
+                    storageVersion?: number;
                 };
+                const decision = decideSyncLibraryVersions({
+                    localCommitted: versionRoot.storageVersion === LIBRARY_STORAGE_VERSION,
+                    remoteExists: remoteData !== null,
+                    remoteLibraryVersion: remoteData?.libraryVersion,
+                });
+                if (decision === "block-local") {
+                    throw new Error(SYNC_LIBRARY_NOT_UPDATED);
+                }
+                if (decision === "block-remote") {
+                    throw new Error(SYNC_LIBRARY_VERSION_MISMATCH);
+                }
+                const collectionData = structuredClone(await collectionStore.loadAll());
+                const { deletedCollectionData = [] } = (await browser.storage.local.get(
+                    "deletedCollectionData"
+                )) as { deletedCollectionData: DeletedCollection[] };
+                return {
+                    collectionData,
+                    deletedCollectionData: structuredClone(deletedCollectionData),
+                    generation: collectionStore.generation,
+                };
+            });
+            const { collectionData, deletedCollectionData } = snapshot;
             if (this.syncAbortController?.signal.aborted)
                 throw new Error(this.syncAbortController.signal.reason);
             const now2 = performance.now();
@@ -483,30 +529,55 @@ export class SyncService {
                 deletedCollectionData,
                 remoteData?.deletedCollectionData || []
             );
-            // console.log("merge took", performance.now() - now2, "ms");
-            // important in case data updated while merging
+            const localStillMatchesSnapshot = await collectionStore.run(
+                async () => collectionStore.generation === snapshot.generation
+            );
+            /*
+             * A local edit landed after the snapshot. Uploading this merge would publish
+             * library state that does not include that edit. Leave local untouched.
+             * The edit already scheduled another sync.
+             */
+            if (!localStillMatchesSnapshot || this.syncAbortController?.signal.aborted) {
+                await this.setSyncState((prev) => ({ ...prev, status: "unsynced" }));
+                return;
+            }
             await this.uploadSyncData({
+                libraryVersion: LIBRARY_STORAGE_VERSION,
                 collectionData: mergedData.collectionData,
                 deletedCollectionData: mergedData.deletedCollectionData,
                 timestamp: timestamp,
             });
-            // maybe its better to be called after upload
-            // if local is changed while uploading, it will be aborted
-            if (this.syncAbortController?.signal.aborted)
-                throw new Error(this.syncAbortController.signal.reason);
+            if (this.syncAbortController?.signal.aborted) {
+                await this.setSyncState((prev) => ({ ...prev, status: "unsynced" }));
+                return;
+            }
 
-            // doing this together is better because sync is triggered by changes in local data
-            // and listener can check is data was changed with syncSate=synced to ignore syncing again
-            const newData: {
-                collectionData: Collection[];
-                deletedCollectionData: DeletedCollection[];
-                syncState: SyncState;
-            } = {
-                collectionData: mergedData.collectionData,
-                deletedCollectionData: mergedData.deletedCollectionData,
-                syncState: { status: "synced", lastSynced: timestamp },
-            };
-            await browser.storage.local.set(newData);
+            /*
+             * Same set as syncState so the storage listener can see this write came from
+             * sync and not schedule another sync for it.
+             */
+            const committed = await collectionStore.run(async () => {
+                if (collectionStore.generation !== snapshot.generation) return false;
+                const plan = planSyncLibraryWrite(
+                    snapshot.collectionData,
+                    mergedData.collectionData,
+                    collectionStore.indexEntries()
+                );
+                await collectionStore.persist({
+                    ordered: plan.ordered,
+                    write: plan.write,
+                    removeIds: plan.removeIds,
+                    extra: {
+                        deletedCollectionData: mergedData.deletedCollectionData,
+                        syncState: { status: "synced", lastSynced: timestamp } satisfies SyncState,
+                    },
+                });
+                return true;
+            });
+            if (!committed) {
+                await this.setSyncState((prev) => ({ ...prev, status: "unsynced" }));
+                return;
+            }
             console.log("Saved merged data", performance.now() - now2, "ms");
             console.log("Synced data", performance.now() - now, "ms");
         } catch (error) {

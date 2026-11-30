@@ -4,6 +4,7 @@ import {
     canDragList,
     filterAndSortCollections,
     filterAndSortItems,
+    findDeepCollectionHits,
     getCollectionModifiedAt,
     matchCollectionSearch,
     normalizeSearchText,
@@ -121,6 +122,26 @@ describe("filterAndSortCollections", () => {
     it("filters by title mode", () => {
         const result = filterAndSortCollections(order, map, "alp", "title", "default", "asc");
         expect(result.map((x) => x.id)).toEqual([b.id]);
+    });
+
+    it("uses a precomputed deep-search map instead of scanning link bodies", () => {
+        const restrictTo = new Map<UUID, boolean>([[a.id, true]]);
+        const result = filterAndSortCollections(
+            order,
+            undefined,
+            "alpha link",
+            "deep",
+            "default",
+            "asc",
+            restrictTo
+        );
+        expect(result.map((entry) => entry.id)).toEqual([a.id]);
+        expect(result[0]?.matchedViaItems).toBe(true);
+    });
+
+    it("finds a deep hit from a link title when the collection title does not match", () => {
+        const hits = findDeepCollectionHits([a, b], "alpha link");
+        expect(hits).toEqual([{ id: a.id, matchedViaItems: true }]);
     });
 
     it("filters by deep mode and sets matchedViaItems", () => {

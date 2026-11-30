@@ -1,3 +1,8 @@
+import {
+    SYNC_LIBRARY_NOT_UPDATED,
+    SYNC_LIBRARY_VERSION_MISMATCH,
+} from "@/features/collections/storage/library-shape";
+import type { TFunction } from "i18next";
 import { createContext, useCallback, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -69,10 +74,44 @@ type CollectionOperationsContextType = {
     googleDriveSyncNow: () => CollectionOperationResponse<"GOOGLE_DRIVE_SYNC_NOW">;
     getGoogleDriveSyncState: () => CollectionOperationResponse<"GET_GOOGLE_DRIVE_SYNC_STATE">;
     deleteAllLocalCollectionsData: () => CollectionOperationResponse<"DELETE_ALL_LOCAL_COLLECTIONS_DATA">;
+    searchCollections: (query: string) => Promise<{ id: UUID; matchedViaItems: boolean }[]>;
+    /** Worker opens the URLs. Safe if the popup closes after the message is sent. */
+    openCollectionUrls: (
+        collectionIds: UUID[],
+        target: "tabs" | "window" | "incognito",
+        itemIds?: UUID[]
+    ) => Promise<void>;
+    /** Worker builds the copy text. The page writes the clipboard. */
+    copyCollectionText: (collectionIds: UUID[], format: string) => Promise<string>;
     deleteAllGDriveSyncedCollectionData: () => CollectionOperationResponse<"DELETE_ALL_GDRIVE_SYCNED_COLLECTION_DATA">;
 };
 
 const CollectionOperationsContext = createContext<CollectionOperationsContextType | null>(null);
+
+/**
+ * Title and next step for a sync error the page knows how to explain.
+ * `error` may be the stored code or the message-handler string that wraps it.
+ * Returns undefined for errors that keep the generic sync failure text.
+ */
+export const syncFailureCopy = (
+    error: string | undefined,
+    t: TFunction
+): { title: string; fix: string } | undefined => {
+    if (!error) return undefined;
+    if (error.includes(SYNC_LIBRARY_VERSION_MISMATCH)) {
+        return {
+            title: t("sync.versionMismatch"),
+            fix: t("sync.versionMismatchFix"),
+        };
+    }
+    if (error.includes(SYNC_LIBRARY_NOT_UPDATED)) {
+        return {
+            title: t("sync.libraryNotUpdated"),
+            fix: t("sync.libraryNotUpdatedFix"),
+        };
+    }
+    return undefined;
+};
 
 export const useCollectionOperations = () => {
     const context = useContext(CollectionOperationsContext);
@@ -133,14 +172,6 @@ export const CollectionOperationsProvider: React.FC<{
     const removeCollections = useCallback(
         async (ids: UUID | UUID[]) => {
             toast.dismiss();
-            //todo : make better undo
-            const oldState = await sendMessage({ type: "EXPORT_DATA" });
-            if (!oldState.success) {
-                toast.error(t("messages.failedToRemoveCollections"), {
-                    description: oldState.error,
-                });
-                return oldState;
-            }
             const response = await sendMessage({
                 type: "REMOVE_COLLECTIONS",
                 payload: ids,
@@ -165,7 +196,7 @@ export const CollectionOperationsProvider: React.FC<{
                     onClick: async () => {
                         await sendMessage({
                             type: "IMPORT_DATA",
-                            payload: oldState.data.data,
+                            payload: response.data.removed,
                         });
                     },
                 },
@@ -707,9 +738,14 @@ export const CollectionOperationsProvider: React.FC<{
     const googleDriveSyncNow = useCallback(async () => {
         const response = await sendMessage({ type: "GOOGLE_DRIVE_SYNC_NOW" });
         if (!response.success) {
-            toast.error(t("messages.failedToSyncNow"), {
-                description: response.error,
-            });
+            const known = syncFailureCopy(response.error, t);
+            if (known) {
+                toast.error(known.title, { description: known.fix });
+            } else {
+                toast.error(t("messages.failedToSyncNow"), {
+                    description: response.error,
+                });
+            }
         }
         return response;
     }, [sendMessage, t]);
@@ -725,6 +761,50 @@ export const CollectionOperationsProvider: React.FC<{
         }
         return response;
     }, [sendMessage, t]);
+
+    const openCollectionUrls = useCallback(
+        async (
+            collectionIds: UUID[],
+            target: "tabs" | "window" | "incognito",
+            itemIds?: UUID[]
+        ) => {
+            const response = await sendMessage({
+                type: "OPEN_COLLECTION_URLS",
+                payload: { collectionIds, itemIds, target },
+            });
+            if (!response.success) {
+                toast.error(t("common.error"), { description: response.error });
+            }
+        },
+        [sendMessage, t]
+    );
+
+    const copyCollectionText = useCallback(
+        async (collectionIds: UUID[], format: string) => {
+            const response = await sendMessage({
+                type: "COPY_COLLECTIONS",
+                payload: { collectionIds, format },
+            });
+            if (!response.success) {
+                toast.error(t("messages.failedToExportData"), { description: response.error });
+                return "";
+            }
+            return response.data.text;
+        },
+        [sendMessage, t]
+    );
+
+    const searchCollections = useCallback(
+        async (query: string) => {
+            const response = await sendMessage({
+                type: "SEARCH_COLLECTIONS",
+                payload: { query },
+            });
+            if (!response.success) return [];
+            return response.data.hits;
+        },
+        [sendMessage]
+    );
 
     const deleteAllLocalCollectionsData = useCallback(async () => {
         const response = await sendMessage({
@@ -781,6 +861,9 @@ export const CollectionOperationsProvider: React.FC<{
 
                 deleteAllLocalCollectionsData,
                 deleteAllGDriveSyncedCollectionData,
+                searchCollections,
+                openCollectionUrls,
+                copyCollectionText,
             }}
         >
             {children}

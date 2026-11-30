@@ -9,7 +9,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { useAppContext } from "@/features/layout/App";
+import { readPageCollections } from "@/features/collections/storage/read-library";
 import { useCollectionOperations } from "@/hooks/useCollectionOperations";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,8 +24,8 @@ type Step = "choose" | "confirm";
  */
 export const useRemoveDuplicatesDialog = () => {
     const { t } = useTranslation();
-    const { collectionData } = useAppContext();
     const operations = useCollectionOperations();
+    const [loaded, setLoaded] = useState<Collection[]>([]);
     const [open, setOpen] = useState(false);
     const [step, setStep] = useState<Step>("choose");
     const [collectionIds, setCollectionIds] = useState<UUID[]>([]);
@@ -62,7 +62,18 @@ export const useRemoveDuplicatesDialog = () => {
         }, 0);
     };
 
-    const preview = countDuplicatesToRemove(collectionData, collectionIds, keep);
+    useEffect(() => {
+        if (!open || collectionIds.length === 0) return;
+        let cancelled = false;
+        void readPageCollections(collectionIds).then((rows) => {
+            if (!cancelled) setLoaded(rows);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, collectionIds]);
+
+    const preview = countDuplicatesToRemove(loaded, collectionIds, keep);
 
     const onConfirm = async () => {
         if (submittingRef.current) return;

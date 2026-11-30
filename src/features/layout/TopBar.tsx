@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 const TopBar = () => {
-    const { inCollectionView, openCollection, collectionData } = useAppContext();
+    const { inCollectionView, openCollection, collectionIndex } = useAppContext();
     const [title, setTitle] = useState("");
     const [first, setFirst] = useState(true);
     const operations = useCollectionOperations();
@@ -22,7 +22,7 @@ const TopBar = () => {
     useLayoutEffect(() => {
         setFirst(true);
         if (inCollectionView) {
-            const current = collectionData.find((e) => e.id === inCollectionView);
+            const current = collectionIndex.find((entry) => entry.id === inCollectionView);
             if (current) {
                 setTitle(current.title);
             }
@@ -30,7 +30,7 @@ const TopBar = () => {
                 if (current && current.createdAt > Date.now() - 1000 * 5) inputRef.current.focus();
             }
         }
-    }, [inCollectionView, collectionData]);
+    }, [inCollectionView, collectionIndex]);
 
     useEffect(() => {
         if (first) setFirst(false);
@@ -39,7 +39,7 @@ const TopBar = () => {
     useEffect(() => {
         if (first) return;
         const timeout = setTimeout(() => {
-            const found = collectionData.find((e) => e.id === inCollectionView);
+            const found = collectionIndex.find((entry) => entry.id === inCollectionView);
             if (!found || found.title === title) return;
             if (title === "") {
                 toast.error(t("messages.collectionNameEmpty"));
@@ -50,7 +50,7 @@ const TopBar = () => {
         return () => {
             clearTimeout(timeout);
         };
-    }, [title, collectionData, inCollectionView, operations, first, t]);
+    }, [title, collectionIndex, inCollectionView, operations, first, t]);
 
     return (
         <Dialog>

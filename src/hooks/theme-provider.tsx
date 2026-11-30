@@ -35,7 +35,7 @@ export function ThemeProvider({
     useLayoutEffect(() => {
         if (!first) {
             setFirst(true);
-            window.browser.storage.local.get().then(({ theme: _theme }) => {
+            window.browser.storage.local.get("theme").then(({ theme: _theme }) => {
                 if (_theme && typeof _theme === "string") setTheme(_theme as Theme);
                 else window.browser.storage.local.set({ theme: theme });
             });

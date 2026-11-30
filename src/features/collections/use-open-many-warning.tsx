@@ -25,15 +25,20 @@ export const useOpenManyWarning = () => {
     const { t } = useTranslation();
     const [pending, setPending] = useState<PendingOpen | null>(null);
 
-    const requestOpenMany = (urls: string[], open: (urls: string[]) => void) => {
-        if (urls.length === 0) return;
-        if (!shouldWarnBeforeOpenMany(urls.length)) {
-            open(urls);
+    /**
+     * `open` must start the real work itself. Callers that already have the URL list
+     * in memory should open from that list with no further await. Callers that do not
+     * should send a worker message and return.
+     */
+    const requestOpenMany = (urlCount: number, open: () => void) => {
+        if (urlCount === 0) return;
+        if (!shouldWarnBeforeOpenMany(urlCount)) {
+            open();
             return;
         }
         setPending({
-            count: urls.length,
-            run: () => open(urls),
+            count: urlCount,
+            run: open,
         });
     };
 

@@ -17,6 +17,22 @@ export const SEED_IDS = {
     bulkLinks: "c9999999-9999-4999-8999-999999999999",
 } as const;
 
+/**
+ * Latest collection or link timestamp stored on an index row.
+ * Same rule as the extension index: the page sorts with this number and does not walk links.
+ */
+export const indexModifiedAt = (collection: {
+    updatedAt: number;
+    orderUpdatedAt: number;
+    items: { createdAt: number; orderUpdatedAt: number }[];
+}): number =>
+    Math.max(
+        collection.updatedAt,
+        collection.orderUpdatedAt,
+        ...collection.items.map((item) => Math.max(item.createdAt, item.orderUpdatedAt)),
+        0
+    );
+
 /** Deep-search token that only exists inside an item URL (not a collection title). */
 export const DEEP_SEARCH_TOKEN = "orchid-lantern";
 
@@ -56,9 +72,21 @@ type SeedAppSetting = {
     };
 };
 
-/** Payload written to `chrome.storage.local` before opening the UI. */
-export type SeedStorage = {
-    collectionData: SeedCollection[];
+/**
+ * Payload written to `chrome.storage.local` before opening the UI.
+ * Index plus one key per collection, matching the extension library layout.
+ */
+export type SeedStorage = Record<string, unknown> & {
+    storageVersion: number;
+    collectionIndex: {
+        id: string;
+        title: string;
+        itemLen: number;
+        createdAt: number;
+        updatedAt: number;
+        orderUpdatedAt: number;
+        modifiedAt: number;
+    }[];
     deletedCollectionData: [];
     appSetting: SeedAppSetting;
     recentlyUsedCollections: string[];
@@ -201,8 +229,23 @@ export const buildSeedStorage = (): SeedStorage => {
         bulkLinks,
     ];
 
+    const collectionIndex = collectionData.map((collection) => ({
+        id: collection.id,
+        title: collection.title,
+        itemLen: collection.items.length,
+        createdAt: collection.createdAt,
+        updatedAt: collection.updatedAt,
+        orderUpdatedAt: collection.orderUpdatedAt,
+        modifiedAt: indexModifiedAt(collection),
+    }));
+    const records = Object.fromEntries(
+        collectionData.map((collection) => [`collection:${collection.id}`, collection])
+    );
+
     return {
-        collectionData,
+        storageVersion: 2,
+        collectionIndex,
+        ...records,
         deletedCollectionData: [],
         recentlyUsedCollections: [
             SEED_IDS.zetaResearch,

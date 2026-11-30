@@ -39,6 +39,36 @@ export const COPY_DATA_FORMAT = {
 } as const;
 Object.freeze(COPY_DATA_FORMAT);
 
+/**
+ * Renders one collection's items with the user's copy format.
+ * Shared by the page and the worker so a copy request can finish in the worker
+ * if the page closes after the message is sent. The page still writes the clipboard.
+ */
+export const formatCopyData = (
+    format: string,
+    copyItems: CollectionItem | CollectionItem[],
+    collectionName: string
+): string => {
+    const pattern = format || "{{url}}";
+    const itemList = Array.isArray(copyItems) ? copyItems : [copyItems];
+    const lines = itemList.map((item, index) => {
+        let formatted = pattern;
+        for (const [token, render] of Object.entries(COPY_DATA_FORMAT)) {
+            formatted = formatted.replaceAll(
+                token,
+                render({
+                    data: item,
+                    i: Array.isArray(copyItems) ? index + 1 : undefined,
+                    total: Array.isArray(copyItems) ? itemList.length : undefined,
+                    collectionName,
+                })
+            );
+        }
+        return formatted;
+    });
+    return Array.isArray(copyItems) ? lines.join("\n") : (lines[0] ?? "");
+};
+
 // need this coz `window` is not defined in the background script
 if (!isBackgroundScript()) {
     self.isSidePanel = window?.location.href.includes("side_panel.html");
@@ -47,33 +77,7 @@ if (!isBackgroundScript()) {
     self.browser = browser;
     self.wait = wait;
     self.cloneJSON = (obj) => JSON.parse(JSON.stringify(obj));
-    self.formatCopyData = (
-        format: string,
-        data: CollectionItem | CollectionItem[],
-        collectionName: string
-    ) => {
-        // biome-ignore lint/style/noParameterAssign: <explanation>
-        if (!format) format = "{{url}}";
-        const formatData = (d: CollectionItem, i?: number) => {
-            let formatted = format;
-            Object.entries(COPY_DATA_FORMAT).forEach(([key, value]) => {
-                formatted = formatted.replaceAll(
-                    key,
-                    value({
-                        data: d,
-                        i,
-                        total: Array.isArray(data) ? data.length : undefined,
-                        collectionName,
-                    })
-                );
-            });
-            return formatted;
-        };
-        if (Array.isArray(data)) {
-            return data.map((e, i) => formatData(e, i + 1)).join("\n");
-        }
-        return formatData(data);
-    };
+    self.formatCopyData = formatCopyData;
 }
 export const getReaderProgressFromResponse_JSON = async <T = unknown>(
     response: Response,
@@ -254,6 +258,20 @@ export const normalizeAppSetting = (raw: unknown): NormalizeAppSettingResult => 
     };
 };
 
+/**
+ * Keeps a stored millisecond timestamp. Otherwise uses the legacy `date` string, then 0.
+ * Reading must not call the clock. Migration and a Drive download can parse the same
+ * row at different times, and sync treats a larger `updatedAt` or `orderUpdatedAt` as a newer edit.
+ */
+const storedMillis = (value: number | undefined, legacyDate: string | undefined): number => {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (legacyDate) {
+        const parsed = new Date(legacyDate).getTime();
+        if (!Number.isNaN(parsed)) return parsed;
+    }
+    return 0;
+};
+
 // version<=v2.4.2: data is on every item, adding createdAt,updatedAt,deleted now;
 export const collectionItemSchema = z
     .object({
@@ -267,15 +285,13 @@ export const collectionItemSchema = z
         orderUpdatedAt: z.number().optional(),
     })
     .transform((old) => {
-        // number date is faster compared to ISO string
-        const date: number = old.date ? new Date(old.date).getTime() : Date.now();
         return {
             title: old.title,
             url: old.url,
             img: old.img,
             id: old.id,
-            createdAt: old.createdAt || date,
-            orderUpdatedAt: old.orderUpdatedAt || date,
+            createdAt: storedMillis(old.createdAt, old.date),
+            orderUpdatedAt: storedMillis(old.orderUpdatedAt, old.date),
         };
     });
 export const collectionSchema = z
@@ -290,14 +306,13 @@ export const collectionSchema = z
         orderUpdatedAt: z.number().optional(),
     })
     .transform((old) => {
-        const date: number = old.date ? new Date(old.date).getTime() : Date.now();
         return {
             id: old.id,
             title: old.title,
             items: old.items,
-            createdAt: old.createdAt || date,
-            updatedAt: old.updatedAt || date,
-            orderUpdatedAt: old.orderUpdatedAt || date,
+            createdAt: storedMillis(old.createdAt, old.date),
+            updatedAt: storedMillis(old.updatedAt, old.date),
+            orderUpdatedAt: storedMillis(old.orderUpdatedAt, old.date),
         };
     });
 
@@ -308,7 +323,12 @@ export const deletedCollectionItemSchema = z.object({
     isItem: z.boolean().optional(),
     deletedAt: z.number(),
 });
+/**
+ * Drive file body. `libraryVersion` is omitted on files written before versions existed.
+ * {@link decideSyncLibraryVersions} refuses a numbered version this client does not commit.
+ */
 export const syncDataSchema = z.object({
+    libraryVersion: z.number().optional(),
     collectionData: z.array(collectionSchema),
     deletedCollectionData: z.array(deletedCollectionItemSchema).transform((old) => {
         // clear items older than 3months

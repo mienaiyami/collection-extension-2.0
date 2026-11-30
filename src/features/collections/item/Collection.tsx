@@ -35,18 +35,21 @@ type CollectionRowItem = {
 
 type PropType = {
     item: CollectionRowItem;
+    /** True when this row is inside a reorder group. False in the virtual window. */
+    inReorderGroup: boolean;
     onDragEnd: () => void;
     canDrag: boolean;
     isSelected: boolean;
     anySelected: boolean;
     changeSelected: (id: UUID, checked: boolean) => void;
     onShiftPlusClick: (id: UUID) => void;
-    requestOpenMany: (urls: string[], open: (urls: string[]) => void) => void;
+    requestOpenMany: (urlCount: number, open: () => void) => void;
     onRemoveDuplicates: (collectionId: UUID) => void;
 };
 
 const Collection = ({
     item,
+    inReorderGroup,
     onDragEnd,
     canDrag,
     isSelected,
@@ -56,26 +59,14 @@ const Collection = ({
     requestOpenMany,
     onRemoveDuplicates,
 }: PropType) => {
-    const { collectionData, openCollection } = useAppContext();
+    const { openCollection } = useAppContext();
     const operations = useCollectionOperations();
     const { t } = useTranslation();
     const { appSetting } = useAppSetting();
     const draggingRef = useRef(false);
 
-    return (
-        <Reorder.Item
-            value={item}
-            whileDrag={{ backdropFilter: "blur(4px)" }}
-            dragListener={canDrag && !anySelected}
-            onDragStart={() => {
-                draggingRef.current = true;
-            }}
-            onDragEnd={() => {
-                draggingRef.current = false;
-                if (canDrag) onDragEnd();
-            }}
-            transition={{ duration: 0.2 }}
-        >
+    const frame = (
+        <>
             <AlertDialog>
                 <ContextMenu>
                     <ContextMenuTrigger asChild>
@@ -186,16 +177,8 @@ const Collection = ({
                     >
                         <ContextMenuItem
                             onClick={() => {
-                                const collection = collectionData.find((e) => e.id === item.id);
-                                if (!collection) return;
-                                const urls = collection.items.map((e) => e.url).filter(Boolean);
-                                requestOpenMany(urls, (urlsToOpen) => {
-                                    for (const url of urlsToOpen) {
-                                        window.browser.tabs.create({
-                                            url,
-                                            active: false,
-                                        });
-                                    }
+                                requestOpenMany(item.itemLen, () => {
+                                    void operations.openCollectionUrls([item.id], "tabs");
                                 });
                             }}
                         >
@@ -203,14 +186,8 @@ const Collection = ({
                         </ContextMenuItem>
                         <ContextMenuItem
                             onClick={() => {
-                                const collection = collectionData.find((e) => e.id === item.id);
-                                if (!collection) return;
-                                const urls = collection.items.map((e) => e.url).filter(Boolean);
-                                requestOpenMany(urls, (urlsToOpen) => {
-                                    window.browser.windows.create({
-                                        url: urlsToOpen,
-                                        state: "maximized",
-                                    });
+                                requestOpenMany(item.itemLen, () => {
+                                    void operations.openCollectionUrls([item.id], "window");
                                 });
                             }}
                         >
@@ -218,15 +195,8 @@ const Collection = ({
                         </ContextMenuItem>
                         <ContextMenuItem
                             onClick={() => {
-                                const collection = collectionData.find((e) => e.id === item.id);
-                                if (!collection) return;
-                                const urls = collection.items.map((e) => e.url).filter(Boolean);
-                                requestOpenMany(urls, (urlsToOpen) => {
-                                    window.browser.windows.create({
-                                        url: urlsToOpen,
-                                        state: "maximized",
-                                        incognito: true,
-                                    });
+                                requestOpenMany(item.itemLen, () => {
+                                    void operations.openCollectionUrls([item.id], "incognito");
                                 });
                             }}
                         >
@@ -242,17 +212,11 @@ const Collection = ({
                         </ContextMenuItem>
                         <ContextMenuItem
                             onClick={() => {
-                                (async () => {
-                                    const collection = collectionData.find((e) => e.id === item.id);
-                                    if (collection) {
-                                        const data = window.formatCopyData(
-                                            appSetting.copyDataFormat,
-                                            collection.items,
-                                            collection.title
-                                        );
-                                        navigator.clipboard.writeText(data);
-                                    }
-                                })();
+                                void operations
+                                    .copyCollectionText([item.id], appSetting.copyDataFormat)
+                                    .then((text) => {
+                                        if (text) void navigator.clipboard.writeText(text);
+                                    });
                             }}
                         >
                             {t("collections.copyData")}
@@ -290,6 +254,25 @@ const Collection = ({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+        </>
+    );
+
+    if (!inReorderGroup) return frame;
+    return (
+        <Reorder.Item
+            value={item}
+            whileDrag={{ backdropFilter: "blur(4px)" }}
+            dragListener={canDrag && !anySelected}
+            onDragStart={() => {
+                draggingRef.current = true;
+            }}
+            onDragEnd={() => {
+                draggingRef.current = false;
+                if (canDrag) onDragEnd();
+            }}
+            transition={{ duration: 0.2 }}
+        >
+            {frame}
         </Reorder.Item>
     );
 };

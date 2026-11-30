@@ -19,6 +19,11 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useRemoveDuplicatesDialog } from "@/features/collections/duplicates/use-remove-duplicates-dialog";
+import {
+    ITEM_ROW_ESTIMATE,
+    LIST_REORDER_CEILING,
+    VirtualRows,
+} from "@/features/collections/view/virtual-rows";
 import { useAppContext } from "@/features/layout/App";
 import { useAppSetting } from "@/hooks/appSetting-provider";
 import { useCollectionOperations } from "@/hooks/useCollectionOperations";
@@ -35,7 +40,7 @@ import { applyRangeSelection, pruneSelectionToVisible } from "../selection/range
 import { useOpenManyWarning } from "../use-open-many-warning";
 
 const CollectionItemView = () => {
-    const { collectionData, inCollectionView, openCollection } = useAppContext();
+    const { openCollectionRecord, inCollectionView, openCollection } = useAppContext();
     const operations = useCollectionOperations();
     const { appSetting } = useAppSetting();
     const { t } = useTranslation();
@@ -52,11 +57,7 @@ const CollectionItemView = () => {
     const selected_open = useRef<HTMLButtonElement>(null);
     const selected_openNewWindow = useRef<HTMLButtonElement>(null);
     const selected_openIncognito = useRef<HTMLButtonElement>(null);
-    const currentCollection = useMemo(() => {
-        if (inCollectionView) {
-            return collectionData.find((e) => e.id === inCollectionView);
-        }
-    }, [collectionData, inCollectionView]);
+    const currentCollection = openCollectionRecord ?? undefined;
     const currentCollectionItemsMap = useMemo(() => {
         if (currentCollection) {
             return new Map(currentCollection.items.map((e) => [e.id, e]));
@@ -65,6 +66,8 @@ const CollectionItemView = () => {
 
     const { canDrag, controlsProps, search, searchText, visibleItemsOrder } =
         useCollectionItemSearchSort(itemsOrder, currentCollectionItemsMap);
+    const mountEveryRow = visibleItemsOrder.length <= LIST_REORDER_CEILING;
+    const itemScrollRef = useRef<HTMLDivElement>(null);
 
     const { requestOpenMany, openManyWarningDialog } = useOpenManyWarning();
     const { openForCollections, removeDuplicatesDialog } = useRemoveDuplicatesDialog();
@@ -181,7 +184,6 @@ const CollectionItemView = () => {
             window.browser.runtime.onMessage.removeListener(onMessage);
         };
     }, [
-        collectionData,
         inCollectionView,
         currentCollection,
         openCollection,
@@ -258,9 +260,9 @@ const CollectionItemView = () => {
                                         selected.includes(e.id)
                                     );
                                     const urls = items.map((e) => e.url).filter(Boolean);
-                                    requestOpenMany(urls, (urlsToOpen) => {
-                                        for (const url of urlsToOpen) {
-                                            window.browser.tabs.create({
+                                    requestOpenMany(urls.length, () => {
+                                        for (const url of urls) {
+                                            void window.browser.tabs.create({
                                                 url,
                                                 active: false,
                                             });
@@ -279,9 +281,9 @@ const CollectionItemView = () => {
                                         selected.includes(e.id)
                                     );
                                     const urls = items.map((e) => e.url).filter(Boolean);
-                                    requestOpenMany(urls, (urlsToOpen) => {
-                                        window.browser.windows.create({
-                                            url: urlsToOpen,
+                                    requestOpenMany(urls.length, () => {
+                                        void window.browser.windows.create({
+                                            url: urls,
                                             state: "normal",
                                         });
                                     });
@@ -298,10 +300,10 @@ const CollectionItemView = () => {
                                         selected.includes(e.id)
                                     );
                                     const urls = items.map((e) => e.url).filter(Boolean);
-                                    requestOpenMany(urls, (urlsToOpen) => {
+                                    requestOpenMany(urls.length, () => {
                                         window.browser.windows
                                             .create({
-                                                url: urlsToOpen,
+                                                url: urls,
                                                 state: "maximized",
                                                 incognito: true,
                                             })
@@ -357,27 +359,30 @@ const CollectionItemView = () => {
                             </Button>
                         </div>
                     )}
-                    <div className="h-full overflow-hidden overflow-y-auto">
-                        <Reorder.Group
-                            values={visibleItemsOrder}
-                            // this is called each time an item is reordered in ui, cant be used to update storage
-                            onReorder={(e) => {
-                                if (canDrag) setItemsOrder(e);
-                            }}
-                            className="flex flex-col gap-2 p-3"
-                        >
-                            {itemsOrder.length <= 0 ? (
-                                <p>{t("collections.noItems")}</p>
-                            ) : visibleItemsOrder.length <= 0 && searchText ? (
-                                <p>{t("collections.noSearchResults", { query: search })}</p>
-                            ) : (
-                                visibleItemsOrder.map((id) => {
+                    <div ref={itemScrollRef} className="h-full overflow-hidden overflow-y-auto">
+                        {itemsOrder.length <= 0 ? (
+                            <p className="p-3">{t("collections.noItems")}</p>
+                        ) : visibleItemsOrder.length <= 0 && searchText ? (
+                            <p className="p-3">
+                                {t("collections.noSearchResults", { query: search })}
+                            </p>
+                        ) : mountEveryRow ? (
+                            <Reorder.Group
+                                values={visibleItemsOrder}
+                                // this is called each time an item is reordered in ui, cant be used to update storage
+                                onReorder={(e) => {
+                                    if (canDrag) setItemsOrder(e);
+                                }}
+                                className="flex flex-col gap-2 p-3"
+                            >
+                                {visibleItemsOrder.map((id) => {
                                     const e = currentCollectionItemsMap?.get(id);
                                     if (!e) return null;
                                     return (
                                         <CollectionItem
                                             {...e}
                                             key={e.id}
+                                            inReorderGroup
                                             changeSelected={changeSelected}
                                             isSelected={selected.includes(e.id)}
                                             anySelected={selected.length > 0}
@@ -392,9 +397,32 @@ const CollectionItemView = () => {
                                             }}
                                         />
                                     );
-                                })
-                            )}
-                        </Reorder.Group>
+                                })}
+                            </Reorder.Group>
+                        ) : (
+                            <VirtualRows
+                                items={visibleItemsOrder}
+                                estimateSize={ITEM_ROW_ESTIMATE}
+                                scrollRef={itemScrollRef}
+                                getKey={(itemId) => itemId}
+                                renderItem={(itemId) => {
+                                    const item = currentCollectionItemsMap?.get(itemId);
+                                    if (!item) return null;
+                                    return (
+                                        <CollectionItem
+                                            {...item}
+                                            inReorderGroup={false}
+                                            changeSelected={changeSelected}
+                                            isSelected={selected.includes(item.id)}
+                                            anySelected={selected.length > 0}
+                                            onShiftPlusClick={onShiftPlusClick}
+                                            canDrag={false}
+                                            onDragEnd={() => {}}
+                                        />
+                                    );
+                                }}
+                            />
+                        )}
                     </div>
                 </div>
                 <AlertDialogContent

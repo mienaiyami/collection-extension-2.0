@@ -24,7 +24,7 @@ export const AppSettingProvider = ({ children }: AppSettingProviderProps) => {
     const [appSetting, setAppSetting] = useState<AppSettingType>(initAppSetting);
 
     useLayoutEffect(() => {
-        window.browser.storage.local.get().then(({ appSetting: _appSetting }) => {
+        window.browser.storage.local.get("appSetting").then(({ appSetting: _appSetting }) => {
             if (_appSetting && typeof _appSetting === "object" && "version" in _appSetting) {
                 const { setting, persist } = normalizeAppSetting(_appSetting);
                 setAppSetting(setting);

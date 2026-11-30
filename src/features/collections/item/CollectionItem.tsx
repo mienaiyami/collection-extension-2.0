@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import EditCollectionItemDialog from "./EditCollectionItemDialog";
 
 type PropType = CollectionItem & {
+    /** True when this row is inside a reorder group. False in the virtual window. */
+    inReorderGroup: boolean;
     changeSelected: (id: UUID, checked: boolean) => void;
     isSelected: boolean;
     anySelected: boolean;
@@ -32,20 +34,8 @@ const CollectionItem = (props: PropType) => {
 
     const draggingRef = useRef(false);
 
-    return (
-        <Reorder.Item
-            value={props.id}
-            whileDrag={{ backdropFilter: "blur(4px)" }}
-            dragListener={props.canDrag && !props.anySelected}
-            onDragStart={() => {
-                draggingRef.current = true;
-            }}
-            onDragEnd={() => {
-                draggingRef.current = false;
-                if (props.canDrag) props.onDragEnd();
-            }}
-            transition={{ duration: 0.2 }}
-        >
+    const frame = (
+        <>
             <ContextMenu>
                 <ContextMenuTrigger
                     className={`urlItem grid h-24 w-full cursor-pointer grid-cols-[25%_65%_10%] items-center rounded-md border hover:bg-foreground/10 active:bg-foreground/20 data-[state=open]:bg-foreground/20 ${
@@ -306,6 +296,25 @@ const CollectionItem = (props: PropType) => {
                     }}
                 />
             ) : null}
+        </>
+    );
+
+    if (!props.inReorderGroup) return frame;
+    return (
+        <Reorder.Item
+            value={props.id}
+            whileDrag={{ backdropFilter: "blur(4px)" }}
+            dragListener={props.canDrag && !props.anySelected}
+            onDragStart={() => {
+                draggingRef.current = true;
+            }}
+            onDragEnd={() => {
+                draggingRef.current = false;
+                if (props.canDrag) props.onDragEnd();
+            }}
+            transition={{ duration: 0.2 }}
+        >
+            {frame}
         </Reorder.Item>
     );
 };

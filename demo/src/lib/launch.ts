@@ -1,7 +1,7 @@
 import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { type BrowserContext, type Locator, type Page, chromium } from "playwright";
+import { type BrowserContext, type Page, chromium } from "playwright";
 import { type SeedStorage, buildSeedStorage } from "./seed";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -76,7 +76,19 @@ export const hold = async (ms = 1100): Promise<void> => pause(ms);
 /**
  * Types into an input with human-ish delay so search filtering is visible on video.
  */
-export const typeSlowly = async (locator: Locator, text: string, delayMs = 70): Promise<void> => {
+/**
+ * Types `text` one character at a time. Accepts any locator with these methods
+ * so the shared library actions do not have to return the tour runner's locator type.
+ */
+export const typeSlowly = async (
+    locator: {
+        click: () => Promise<void>;
+        fill: (value: string) => Promise<void>;
+        pressSequentially: (text: string, options?: { delay?: number }) => Promise<void>;
+    },
+    text: string,
+    delayMs = 70
+): Promise<void> => {
     await locator.click();
     await locator.fill("");
     await locator.pressSequentially(text, { delay: delayMs });

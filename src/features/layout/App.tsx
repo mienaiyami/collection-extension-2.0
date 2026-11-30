@@ -1,4 +1,13 @@
 import { Toaster } from "@/components/ui/sonner";
+import type { CollectionIndexEntry } from "@/features/collections/storage/library-shape";
+import {
+    collectionRecordKey,
+    isCollectionRecordKey,
+} from "@/features/collections/storage/library-shape";
+import {
+    loadPageLibraryIndex,
+    readPageCollection,
+} from "@/features/collections/storage/read-library";
 import CollectionItemView from "@/features/collections/view/CollectionItemView";
 import CollectionView from "@/features/collections/view/CollectionView";
 import TopBar from "@/features/layout/TopBar";
@@ -6,16 +15,17 @@ import { AppSettingProvider } from "@/hooks/appSetting-provider";
 import { ThemeProvider } from "@/hooks/theme-provider";
 import { CollectionOperationsProvider } from "@/hooks/useCollectionOperations";
 import type React from "react";
-import { createContext, useContext, useLayoutEffect, useState } from "react";
-import { toast } from "sonner";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type Browser from "webextension-polyfill";
 
 type AppContextType = {
-    collectionData: Collection[];
+    collectionIndex: CollectionIndexEntry[];
+    /** The collection currently open, or null on the list screen. */
+    openCollectionRecord: Collection | null;
     inCollectionView: UUID | null;
     openCollection: (uuid: UUID | null) => void;
-    scrollPos: number;
-    setScrollPos: React.Dispatch<React.SetStateAction<number>>;
+    /** Survives the list unmounting when a collection opens. Scroll writes do not re-render. */
+    scrollPosRef: React.MutableRefObject<number>;
     setOpenColOnCreate: React.Dispatch<React.SetStateAction<null | UUID>>;
     /** Session-only Collection View search; survives open/close of a collection. */
     collectionListSearch: string;
@@ -31,11 +41,15 @@ export const useAppContext = () => {
 };
 
 const App = () => {
-    const [collectionData, setCollectionData] = useState<Collection[]>([]);
+    const [collectionIndex, setCollectionIndex] = useState<CollectionIndexEntry[]>([]);
+    const [openCollectionRecord, setOpenCollectionRecord] = useState<Collection | null>(null);
     const [inCollectionView, setInCollectionView] = useState<UUID | null>(null);
     const [openColOnCreate, setOpenColOnCreate] = useState<null | UUID>(null);
+    const [libraryTick, setLibraryTick] = useState(0);
 
-    const [scrollPos, setScrollPos] = useState(0);
+    const scrollPosRef = useRef(0);
+    const inCollectionViewRef = useRef(inCollectionView);
+    inCollectionViewRef.current = inCollectionView;
     const [collectionListSearch, setCollectionListSearch] = useState("");
 
     useLayoutEffect(() => {
@@ -43,54 +57,59 @@ const App = () => {
             throw new Error("Removing DEV mode. 2025/01/23");
             // setCollectionData(testData);
         }
-        window.browser.storage.local
-            .get("collectionData")
-            .then(({ collectionData: _collectionData }) => {
-                if (_collectionData === undefined) {
-                    setCollectionData([]);
-                } else setCollectionData(_collectionData as Collection[]);
-            });
+        void loadPageLibraryIndex().then((nextIndex) => {
+            setCollectionIndex(nextIndex);
+            setLibraryTick((tick) => tick + 1);
+        });
 
-        // biome-ignore lint/suspicious/noExplicitAny: Chrome API types
-        const replacer = (key: string, value: any) => {
-            if (key === "") return value;
-            if (Number.isInteger(Number(key))) return value;
-            if (key === "id") return value;
-            if (key === "updatedAt") return value;
-            if (key === "orderUpdatedAt") return value;
-            if (key === "items") {
-                let str = "";
-                // biome-ignore lint/suspicious/noExplicitAny: Chrome API types
-                value.forEach((e: any) => {
-                    str += e.id;
-                });
-                return str;
-            }
-        };
         const onStorageChangeListener = (changes: {
             [key: string]: Browser.Storage.StorageChange;
         }) => {
-            const c = changes.collectionData;
-            if (c) toast.dismiss();
-            /*
-                benchmark result on 38MB data for stringify
-                1. without replacer: ~300ms
-                2. replacer as  ["id", "title", "items"] : ~1.4ms
-                3. replacer fn : 0.8ms
-                */
+            const indexChanged =
+                changes.storageVersion || changes.collectionIndex || changes.collectionData;
+            if (indexChanged) {
+                void loadPageLibraryIndex().then((nextIndex) => {
+                    setCollectionIndex(nextIndex);
+                    setLibraryTick((tick) => tick + 1);
+                });
+            }
+            const openId = inCollectionViewRef.current;
+            if (!openId) return;
+            const recordChange = changes[collectionRecordKey(openId)];
+            if (recordChange?.newValue) {
+                setOpenCollectionRecord(recordChange.newValue as Collection);
+                return;
+            }
             if (
-                c &&
-                //! todo check for more optimization
-                // using ["id", "title", "items"]
-                JSON.stringify(c.newValue, replacer) !== JSON.stringify(c.oldValue, replacer)
-            )
-                setCollectionData(c.newValue as Collection[]);
+                changes.collectionData ||
+                Object.keys(changes).some(
+                    (key) => isCollectionRecordKey(key) && key.endsWith(openId)
+                )
+            ) {
+                setLibraryTick((tick) => tick + 1);
+            }
         };
         window.browser.storage.local.onChanged.addListener(onStorageChangeListener);
         return () => {
             window.browser.storage.local.onChanged.removeListener(onStorageChangeListener);
         };
     }, []);
+
+    useEffect(() => {
+        if (!inCollectionView) {
+            setOpenCollectionRecord(null);
+            return;
+        }
+        /* libraryTick retriggers this read when storage changes for the same open collection. */
+        void libraryTick;
+        let cancelled = false;
+        void readPageCollection(inCollectionView).then((record) => {
+            if (!cancelled) setOpenCollectionRecord(record ?? null);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [inCollectionView, libraryTick]);
 
     useLayoutEffect(() => {
         const onShiftHeld = (e: KeyboardEvent) => {
@@ -124,7 +143,7 @@ const App = () => {
 
     const openCollection = (uuid: UUID | null) => {
         if (uuid) {
-            const index = collectionData.findIndex((e) => e.id === uuid);
+            const index = collectionIndex.findIndex((entry) => entry.id === uuid);
             if (index >= 0) setInCollectionView(uuid);
             else console.error(`openCollection: Collection with id ${uuid} not found.`);
         } else if (inCollectionView) {
@@ -137,11 +156,11 @@ const App = () => {
             <AppSettingProvider>
                 <AppContext.Provider
                     value={{
-                        collectionData,
+                        collectionIndex,
+                        openCollectionRecord,
                         inCollectionView,
                         openCollection,
-                        setScrollPos,
-                        scrollPos,
+                        scrollPosRef,
                         setOpenColOnCreate,
                         collectionListSearch,
                         setCollectionListSearch,

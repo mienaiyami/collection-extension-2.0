@@ -1,14 +1,13 @@
 import { useAppContext } from "@/features/layout/App";
 import { useAppSetting } from "@/hooks/appSetting-provider";
 import { useCollectionOperations } from "@/hooks/useCollectionOperations";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
     type CollectionOrderItem,
     canDragList,
     filterAndSortCollections,
     normalizeSearchText,
-    toCollectionOrderItem,
 } from "./logic";
 import type {
     CollectionSearchMode,
@@ -22,9 +21,9 @@ export type { CollectionOrderItem, CollectionSearchMode };
 /**
  * Collection View search/sort.
  * Mode, sort, direction, and filters-open come from {@link AppSettingType.collectionListView}.
- * Search text lives on App context (same idea as scrollPos) so it survives open/close.
+ * Search text lives on App context so it survives open/close.
  */
-export const useCollectionSearchSort = (collectionData: Collection[]) => {
+export const useCollectionSearchSort = (collectionIndex: CollectionOrderItem[]) => {
     const { t } = useTranslation();
     const { collectionListSearch, setCollectionListSearch } = useAppContext();
     const { appSetting } = useAppSetting();
@@ -32,6 +31,7 @@ export const useCollectionSearchSort = (collectionData: Collection[]) => {
     const listView = appSetting.collectionListView;
 
     const [collectionOrder, setCollectionOrder] = useState<CollectionOrderItem[]>([]);
+    const [deepHits, setDeepHits] = useState<{ id: UUID; matchedViaItems: boolean }[] | null>(null);
 
     const patchListView = (patch: Partial<AppSettingType["collectionListView"]>) => {
         operations.setAppSetting({
@@ -39,18 +39,34 @@ export const useCollectionSearchSort = (collectionData: Collection[]) => {
         });
     };
 
-    /* O(1) lookups while filtering deep matches against nested items. */
-    const collectionMap = useMemo(
-        () => new Map(collectionData.map((collection) => [collection.id, collection])),
-        [collectionData]
-    );
-
-    useLayoutEffect(() => {
-        setCollectionOrder(collectionData.map(toCollectionOrderItem));
-    }, [collectionData]);
-
     const searchText = normalizeSearchText(collectionListSearch);
     const canDrag = canDragList(searchText, listView.sortBy);
+
+    useLayoutEffect(() => {
+        setCollectionOrder(collectionIndex.map((entry) => ({ ...entry })));
+    }, [collectionIndex]);
+
+    /* Deep search runs in the worker. Title search stays on the index in this page. */
+    useEffect(() => {
+        if (listView.searchMode !== "deep" || !searchText) {
+            setDeepHits(null);
+            return;
+        }
+        let cancelled = false;
+        const timeout = setTimeout(() => {
+            void operations.searchCollections(searchText).then((hits) => {
+                if (!cancelled) setDeepHits(hits);
+            });
+        }, 200);
+        return () => {
+            cancelled = true;
+            clearTimeout(timeout);
+        };
+    }, [listView.searchMode, operations.searchCollections, searchText]);
+    const deepRestrict = useMemo(() => {
+        if (listView.searchMode !== "deep" || !searchText || !deepHits) return undefined;
+        return new Map(deepHits.map((hit) => [hit.id, hit.matchedViaItems]));
+    }, [deepHits, listView.searchMode, searchText]);
 
     const collectionSearchModeOptions: SearchSortOption<CollectionSearchMode>[] = [
         { value: "title", label: t("collections.searchModeTitle") },
@@ -70,15 +86,16 @@ export const useCollectionSearchSort = (collectionData: Collection[]) => {
         () =>
             filterAndSortCollections(
                 collectionOrder,
-                collectionMap,
+                undefined,
                 searchText,
                 listView.searchMode,
                 listView.sortBy,
-                listView.sortDir
+                listView.sortDir,
+                deepRestrict
             ),
         [
-            collectionMap,
             collectionOrder,
+            deepRestrict,
             listView.searchMode,
             listView.sortBy,
             listView.sortDir,

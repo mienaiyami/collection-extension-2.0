@@ -24,6 +24,11 @@ import {
     applyRangeSelection,
     pruneSelectionToVisible,
 } from "@/features/collections/selection/range-select";
+import {
+    COLLECTION_ROW_ESTIMATE,
+    LIST_REORDER_CEILING,
+    VirtualRows,
+} from "@/features/collections/view/virtual-rows";
 import { useAppContext } from "@/features/layout/App";
 import { useAppSetting } from "@/hooks/appSetting-provider";
 import { useCollectionOperations } from "@/hooks/useCollectionOperations";
@@ -38,7 +43,7 @@ import { useCollectionSearchSort } from "../search-sort/use-collection-search-so
 import { useOpenManyWarning } from "../use-open-many-warning";
 
 const CollectionView = () => {
-    const { collectionData, setScrollPos, scrollPos, setOpenColOnCreate } = useAppContext();
+    const { collectionIndex, scrollPosRef, setOpenColOnCreate } = useAppContext();
     const operations = useCollectionOperations();
     const { appSetting } = useAppSetting();
     const { t } = useTranslation();
@@ -50,7 +55,7 @@ const CollectionView = () => {
         searchText,
         setCollectionOrder,
         visibleCollections,
-    } = useCollectionSearchSort(collectionData);
+    } = useCollectionSearchSort(collectionIndex);
 
     const { requestOpenMany, openManyWarningDialog } = useOpenManyWarning();
     const { openForCollections, removeDuplicatesDialog } = useRemoveDuplicatesDialog();
@@ -67,15 +72,12 @@ const CollectionView = () => {
     const selected_openNewWindow = useRef<HTMLButtonElement>(null);
     const selected_openIncognito = useRef<HTMLButtonElement>(null);
     const ref = useRef<HTMLDivElement>(null);
-    const initialScrollPos = useRef(scrollPos);
+    const initialScrollPos = useRef(scrollPosRef.current);
 
-    const selectedCollections = collectionData.filter((collection) =>
-        selected.includes(collection.id)
-    );
-    const selectedItemCount = selectedCollections.reduce(
-        (sum, collection) => sum + collection.items.length,
-        0
-    );
+    const selectedEntries = collectionIndex.filter((entry) => selected.includes(entry.id));
+    const selectedItemCount = selectedEntries.reduce((sum, entry) => sum + entry.itemLen, 0);
+    /* Reorder stays for every mounted row. Only long lists switch to the window. */
+    const mountEveryRow = visibleCollections.length <= LIST_REORDER_CEILING;
 
     const changeSelected = (id: UUID, checked: boolean) => {
         setLastChanged({
@@ -98,11 +100,10 @@ const CollectionView = () => {
         );
     };
 
-    const copySelectedCollections = () => {
-        const chunks = selectedCollections.map((collection) =>
-            window.formatCopyData(appSetting.copyDataFormat, collection.items, collection.title)
-        );
-        navigator.clipboard.writeText(chunks.filter(Boolean).join("\n\n"));
+    const copySelectedCollections = async () => {
+        const text = await operations.copyCollectionText(selected, appSetting.copyDataFormat);
+        if (!text) return;
+        await navigator.clipboard.writeText(text);
         toast.success(
             t("messages.copiedItems", {
                 count: selectedItemCount,
@@ -114,7 +115,7 @@ const CollectionView = () => {
 
     useLayoutEffect(() => {
         const timeout = setTimeout(() => {
-            ref.current?.scrollTo({ top: initialScrollPos.current });
+            ref.current?.scrollTo({ top: initialScrollPos.current ?? 0 });
         }, 0);
         return () => clearTimeout(timeout);
     }, []);
@@ -214,16 +215,8 @@ const CollectionView = () => {
                                 variant={"ghost"}
                                 ref={selected_open}
                                 onClick={() => {
-                                    const urls = selectedCollections.flatMap((collection) =>
-                                        collection.items.map((item) => item.url).filter(Boolean)
-                                    );
-                                    requestOpenMany(urls, (urlsToOpen) => {
-                                        for (const url of urlsToOpen) {
-                                            window.browser.tabs.create({
-                                                url,
-                                                active: false,
-                                            });
-                                        }
+                                    requestOpenMany(selectedItemCount, () => {
+                                        void operations.openCollectionUrls(selected, "tabs");
                                     });
                                 }}
                             >
@@ -234,14 +227,8 @@ const CollectionView = () => {
                                 variant={"ghost"}
                                 ref={selected_openNewWindow}
                                 onClick={() => {
-                                    const urls = selectedCollections.flatMap((collection) =>
-                                        collection.items.map((item) => item.url).filter(Boolean)
-                                    );
-                                    requestOpenMany(urls, (urlsToOpen) => {
-                                        window.browser.windows.create({
-                                            url: urlsToOpen,
-                                            state: "normal",
-                                        });
+                                    requestOpenMany(selectedItemCount, () => {
+                                        void operations.openCollectionUrls(selected, "window");
                                     });
                                 }}
                             >
@@ -252,21 +239,8 @@ const CollectionView = () => {
                                 variant={"ghost"}
                                 ref={selected_openIncognito}
                                 onClick={() => {
-                                    const urls = selectedCollections.flatMap((collection) =>
-                                        collection.items.map((item) => item.url).filter(Boolean)
-                                    );
-                                    requestOpenMany(urls, (urlsToOpen) => {
-                                        window.browser.windows
-                                            .create({
-                                                url: urlsToOpen,
-                                                state: "maximized",
-                                                incognito: true,
-                                            })
-                                            .catch((e) => {
-                                                toast.error(t("common.error"), {
-                                                    description: e,
-                                                });
-                                            });
+                                    requestOpenMany(selectedItemCount, () => {
+                                        void operations.openCollectionUrls(selected, "incognito");
                                     });
                                 }}
                             >
@@ -308,7 +282,7 @@ const CollectionView = () => {
                         </div>
                     )}
 
-                    {collectionData.length === 0 ? (
+                    {collectionIndex.length === 0 ? (
                         <div className="h-full overflow-hidden overflow-y-auto p-2">
                             <p>{t("collections.noCollections")}</p>
                         </div>
@@ -321,41 +295,67 @@ const CollectionView = () => {
                             className="h-full overflow-hidden overflow-y-auto p-2"
                             ref={ref}
                             onScroll={(e) => {
-                                setScrollPos(e.currentTarget.scrollTop);
+                                scrollPosRef.current = e.currentTarget.scrollTop;
                             }}
                         >
-                            <Reorder.Group
-                                axis="y"
-                                layoutScroll
-                                values={visibleCollections}
-                                onReorder={(newOrder) => {
-                                    if (canDrag) setCollectionOrder(newOrder);
-                                }}
-                                className="flex flex-col gap-2 p-1"
-                            >
-                                {visibleCollections.map((collection) => (
-                                    <Collection
-                                        key={collection.id}
-                                        item={collection}
-                                        canDrag={canDrag}
-                                        isSelected={selected.includes(collection.id)}
-                                        anySelected={selected.length > 0}
-                                        changeSelected={changeSelected}
-                                        onShiftPlusClick={onShiftPlusClick}
-                                        requestOpenMany={requestOpenMany}
-                                        onRemoveDuplicates={(collectionId) =>
-                                            openForCollections([collectionId])
-                                        }
-                                        onDragEnd={() => {
-                                            if (canDrag) {
-                                                operations.changeCollectionOrder(
-                                                    collectionOrder.map((item) => item.id)
-                                                );
+                            {mountEveryRow ? (
+                                <Reorder.Group
+                                    axis="y"
+                                    layoutScroll
+                                    values={visibleCollections}
+                                    onReorder={(newOrder) => {
+                                        if (canDrag) setCollectionOrder(newOrder);
+                                    }}
+                                    className="flex flex-col gap-2 p-1"
+                                >
+                                    {visibleCollections.map((collection) => (
+                                        <Collection
+                                            key={collection.id}
+                                            item={collection}
+                                            inReorderGroup
+                                            canDrag={canDrag}
+                                            isSelected={selected.includes(collection.id)}
+                                            anySelected={selected.length > 0}
+                                            changeSelected={changeSelected}
+                                            onShiftPlusClick={onShiftPlusClick}
+                                            requestOpenMany={requestOpenMany}
+                                            onRemoveDuplicates={(collectionId) =>
+                                                openForCollections([collectionId])
                                             }
-                                        }}
-                                    />
-                                ))}
-                            </Reorder.Group>
+                                            onDragEnd={() => {
+                                                if (canDrag) {
+                                                    operations.changeCollectionOrder(
+                                                        collectionOrder.map((item) => item.id)
+                                                    );
+                                                }
+                                            }}
+                                        />
+                                    ))}
+                                </Reorder.Group>
+                            ) : (
+                                <VirtualRows
+                                    items={visibleCollections}
+                                    estimateSize={COLLECTION_ROW_ESTIMATE}
+                                    scrollRef={ref}
+                                    getKey={(collection) => collection.id}
+                                    renderItem={(collection) => (
+                                        <Collection
+                                            item={collection}
+                                            inReorderGroup={false}
+                                            canDrag={false}
+                                            isSelected={selected.includes(collection.id)}
+                                            anySelected={selected.length > 0}
+                                            changeSelected={changeSelected}
+                                            onShiftPlusClick={onShiftPlusClick}
+                                            requestOpenMany={requestOpenMany}
+                                            onRemoveDuplicates={(collectionId) =>
+                                                openForCollections([collectionId])
+                                            }
+                                            onDragEnd={() => {}}
+                                        />
+                                    )}
+                                />
+                            )}
                         </div>
                     )}
                 </div>

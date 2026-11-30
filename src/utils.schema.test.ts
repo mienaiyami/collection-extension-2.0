@@ -152,6 +152,20 @@ describe("collectionItemSchema", () => {
         expect(result.createdAt).toBe(100);
         expect(result.orderUpdatedAt).toBe(200);
     });
+
+    it("keeps a zero timestamp instead of replacing it with the clock", () => {
+        const result = collectionItemSchema.parse({
+            title: "Example",
+            url: "https://example.com",
+            img: "",
+            id,
+            createdAt: 0,
+            orderUpdatedAt: 0,
+        });
+
+        expect(result.createdAt).toBe(0);
+        expect(result.orderUpdatedAt).toBe(0);
+    });
 });
 
 describe("collectionSchema", () => {
@@ -180,5 +194,26 @@ describe("collectionSchema", () => {
         expect(result.createdAt).toBe(new Date(date).getTime());
         expect(result.items).toHaveLength(1);
         expect(result.items[0]?.id).toBe(itemId);
+    });
+
+    it("does not invent a clock time when timestamps and date are absent", () => {
+        const result = collectionSchema.parse({
+            id,
+            title: "Reading",
+            items: [
+                {
+                    title: "Example",
+                    url: "https://example.com",
+                    img: "",
+                    id: itemId,
+                },
+            ],
+        });
+
+        expect(result.createdAt).toBe(0);
+        expect(result.updatedAt).toBe(0);
+        expect(result.orderUpdatedAt).toBe(0);
+        expect(result.items[0]?.createdAt).toBe(0);
+        expect(result.items[0]?.orderUpdatedAt).toBe(0);
     });
 });

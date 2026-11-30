@@ -105,23 +105,57 @@ const applySortDir = (compare: number, sortDir: SortDir): number =>
     sortDir === "asc" ? compare : -compare;
 
 /**
+ * Deep-search hits for the worker. Uses collection title and item title/url only,
+ * so it does not walk timestamps the way {@link toCollectionOrderItem} does.
+ */
+export const findDeepCollectionHits = (
+    collections: Collection[],
+    searchText: string
+): { id: UUID; matchedViaItems: boolean }[] => {
+    if (!searchText) return [];
+    const hits: { id: UUID; matchedViaItems: boolean }[] = [];
+    for (const collection of collections) {
+        if (titleMatches(collection.title, searchText)) {
+            hits.push({ id: collection.id, matchedViaItems: false });
+            continue;
+        }
+        const itemsHit = collection.items.some((item) => itemMatchesSearch(item, searchText));
+        if (itemsHit) hits.push({ id: collection.id, matchedViaItems: true });
+    }
+    return hits;
+};
+
+/**
  * Filters then optionally sorts collection rows for Collection View.
  * Copies before sorting so the underlying drag order ({@link CollectionOrderItem} list) stays intact.
+ *
+ * `restrictTo` is a precomputed deep-search result (id to matched-via-items). When it is
+ * passed, nested items are not scanned here. `collectionMap` is only needed when this
+ * function scans link bodies itself.
  */
 export const filterAndSortCollections = (
     order: CollectionOrderItem[],
-    collectionMap: Map<UUID, Collection>,
+    collectionMap: Map<UUID, Collection> | undefined,
     searchText: string,
     searchMode: CollectionSearchMode,
     sortBy: CollectionSearchSortBy,
-    sortDir: SortDir
+    sortDir: SortDir,
+    restrictTo?: ReadonlyMap<UUID, boolean>
 ): CollectionOrderItem[] => {
     let result: CollectionOrderItem[] = [];
 
     for (const item of order) {
+        if (restrictTo) {
+            if (!restrictTo.has(item.id)) continue;
+            result.push({
+                ...item,
+                matchedViaItems: restrictTo.get(item.id) === true,
+            });
+            continue;
+        }
         const match = matchCollectionSearch(
             item,
-            collectionMap.get(item.id),
+            collectionMap?.get(item.id),
             searchText,
             searchMode
         );

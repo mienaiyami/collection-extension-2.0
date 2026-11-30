@@ -250,6 +250,10 @@
         "localDataWarning": "Collections are stored only in this browser (local), not in browser online sync. Signing out or removing the extension can permanently delete them. Optionally log in with Google Drive from Settings to sync/backup.",
         "changesNotSynced": "Modifications non synchronisées",
         "lastSynced": "Dernière synchronisation : {{time}}",
-        "clickToSync": "Cliquez pour synchroniser maintenant"
+        "clickToSync": "Cliquez pour synchroniser maintenant",
+        "versionMismatch": "Vos collections et la copie Google Drive ont été enregistrées par des versions différentes de l'extension.",
+        "versionMismatchFix": "Mettez à jour l'extension sur chaque appareil, puis synchronisez à nouveau.",
+        "libraryNotUpdated": "Les collections sur cet appareil n'ont pas fini de se mettre à jour.",
+        "libraryNotUpdatedFix": "Rouvrez l'extension, puis synchronisez."
     }
 }

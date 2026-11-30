@@ -14,7 +14,7 @@ export type CollectionOperation =
     | {
           type: "REMOVE_COLLECTIONS";
           payload: UUID | UUID[];
-          response: { removedCollections: string[] };
+          response: { removedCollections: string[]; removed: Collection[] };
       }
     | {
           type: "ADD_TO_COLLECTION";
@@ -82,6 +82,26 @@ export type CollectionOperation =
     | {
           type: "CHANGE_COLLECTION_ITEM_ORDER";
           payload: { colID: UUID; newOrder: UUID[] };
+      }
+    | {
+          type: "SEARCH_COLLECTIONS";
+          payload: { query: string };
+          response: { hits: { id: UUID; matchedViaItems: boolean }[] };
+      }
+    | {
+          type: "OPEN_COLLECTION_URLS";
+          payload: {
+              collectionIds: UUID[];
+              /** When set, only these item ids are opened. They are matched inside collectionIds. */
+              itemIds?: UUID[];
+              target: "tabs" | "window" | "incognito";
+          };
+          response: { urlCount: number };
+      }
+    | {
+          type: "COPY_COLLECTIONS";
+          payload: { collectionIds: UUID[]; format: string };
+          response: { text: string };
       }
     | {
           type: "EXPORT_DATA";

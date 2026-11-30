@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useCollectionOperations } from "@/hooks/useCollectionOperations";
+import { syncFailureCopy, useCollectionOperations } from "@/hooks/useCollectionOperations";
 import type { TFunction } from "i18next";
 import { Cloud, CloudOff, HelpCircle, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -60,11 +60,16 @@ const getTooltipContent = (syncState: SyncState | null, t: TFunction): SyncToolt
                 message: t("sync.changesNotSynced"),
                 details: lastSyncedDetails,
             };
-        case "error":
+        case "error": {
+            const known = syncFailureCopy(syncState.error, t);
+            if (known) {
+                return { message: known.title, details: known.fix };
+            }
             return {
                 message: t("sync.syncError"),
                 details: `${t("sync.error")}: ${syncState.error}`,
             };
+        }
         case "not-authenticated":
             return {
                 message: t("sync.notAuthenticated"),

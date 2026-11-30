@@ -6,6 +6,14 @@ import {
     getDuplicateItemIdsToRemove,
     getOlderDuplicateIdsAfterAdd,
 } from "./features/collections/duplicates/dedupe";
+import { findDeepCollectionHits } from "./features/collections/search-sort/logic";
+import { collectionStore } from "./features/collections/storage/collection-store";
+import {
+    dropTombstonesForImported,
+    isCollectionRecordKey,
+    planTombstonesAfterReplace,
+    selectChangedCollections,
+} from "./features/collections/storage/library-shape";
 import { GoogleAuthService } from "./services/GoogleAuthService";
 import { SyncService } from "./services/SyncService";
 import type {
@@ -16,6 +24,7 @@ import type {
 import {
     collectionSchema,
     deletedCollectionItemSchema,
+    formatCopyData,
     getDataFromTab,
     initAppSetting,
     normalizeAppSetting,
@@ -30,109 +39,127 @@ const CONTEXT_MENU_PARENT_ID_ALL_TABS = "add-all-tabs-to-collections";
 
 const CONTEXT_MENU_ITEMS_LIMIT = 15;
 
+type OpenUrlTarget = "tabs" | "window" | "incognito";
+
+/**
+ * Opens URLs after the collection read has left the write queue.
+ * The page only sends the message, so this still finishes if the popup closes.
+ */
+const openStoredUrls = async (urls: string[], target: OpenUrlTarget): Promise<void> => {
+    if (urls.length === 0) return;
+    if (target === "tabs") {
+        for (const url of urls) {
+            await browser.tabs.create({ url, active: false });
+        }
+        return;
+    }
+    await browser.windows.create({
+        url: urls,
+        state: target === "incognito" ? "maximized" : "normal",
+        incognito: target === "incognito",
+    });
+};
+
 const setAddPageToCollectionContextMenu = async () => {
-    await browser.contextMenus.removeAll();
-    //! this collectionData can be older compared to recentUsedCollections.
-    const { recentlyUsedCollections, collectionData, contextMenuItemLimit } =
-        (await browser.storage.local.get([
+    await collectionStore.run(async () => {
+        await browser.contextMenus.removeAll();
+        const { recentlyUsedCollections, contextMenuItemLimit } = (await browser.storage.local.get([
             "recentlyUsedCollections",
-            "collectionData",
             "contextMenuItemLimit",
         ])) as {
             recentlyUsedCollections: UUID[];
-            collectionData: Collection[];
             contextMenuItemLimit: number;
         };
-    if (!collectionData && !recentlyUsedCollections) {
-        console.error("collectionData and recentlyUsedCollections not found in storage");
-        return;
-    }
-    browser.contextMenus.create({
-        id: CONTEXT_MENU_PARENT_ID_PAGE,
-        title: i18next.t("background.contextMenu.addPageToCollections"),
-        contexts: ["all"],
-    });
-    browser.contextMenus.create({
-        id: CONTEXT_MENU_PARENT_ID_ALL_TABS,
-        title: i18next.t("background.contextMenu.addAllTabsToCollections"),
-        contexts: ["all"],
-    });
-
-    browser.contextMenus.create({
-        id: `collection-new-${CONTEXT_MENU_PARENT_ID_PAGE}`,
-        title: i18next.t("background.contextMenu.addToNewCollection"),
-        contexts: ["all"],
-        parentId: CONTEXT_MENU_PARENT_ID_PAGE,
-    });
-    browser.contextMenus.create({
-        id: `collection-new-${CONTEXT_MENU_PARENT_ID_ALL_TABS}`,
-        title: i18next.t("background.contextMenu.addToNewCollection"),
-        contexts: ["all"],
-        parentId: CONTEXT_MENU_PARENT_ID_ALL_TABS,
-    });
-
-    if (Array.isArray(recentlyUsedCollections)) {
-        //! can be heavy
-        //todo optimize
-        const collectionsBasic = collectionData.reduce((prev, curr) => {
-            prev.set(curr.id, curr.title);
-            return prev;
-        }, new Map<UUID, string>());
-        const collectionsToShow = recentlyUsedCollections
-            .map((id) => {
-                if (!collectionsBasic.has(id)) return null;
-                return { id, title: collectionsBasic.get(id) as string };
-            })
-            .filter((col) => col !== null);
-        for (const col of collectionsBasic) {
-            if (collectionsToShow.length >= (contextMenuItemLimit || CONTEXT_MENU_ITEMS_LIMIT))
-                break;
-            if (!recentlyUsedCollections.includes(col[0])) {
-                collectionsToShow.push({ id: col[0], title: col[1] });
-            }
+        const collectionIndex = collectionStore.indexEntries();
+        if (collectionIndex.length === 0 && !recentlyUsedCollections) {
+            console.error("collection index and recentlyUsedCollections not found in storage");
+            return;
         }
-        collectionsToShow.forEach((col) => {
-            browser.contextMenus.create({
-                id: `collection-${CONTEXT_MENU_PARENT_ID_PAGE}-${col.id}`,
-                title: col.title,
-                contexts: ["all"],
-                parentId: CONTEXT_MENU_PARENT_ID_PAGE,
-            });
-            browser.contextMenus.create({
-                id: `collection-${CONTEXT_MENU_PARENT_ID_ALL_TABS}-${col.id}`,
-                title: col.title,
-                contexts: ["all"],
-                parentId: CONTEXT_MENU_PARENT_ID_ALL_TABS,
-            });
+        browser.contextMenus.create({
+            id: CONTEXT_MENU_PARENT_ID_PAGE,
+            title: i18next.t("background.contextMenu.addPageToCollections"),
+            contexts: ["all"],
         });
-    }
+        browser.contextMenus.create({
+            id: CONTEXT_MENU_PARENT_ID_ALL_TABS,
+            title: i18next.t("background.contextMenu.addAllTabsToCollections"),
+            contexts: ["all"],
+        });
+
+        browser.contextMenus.create({
+            id: `collection-new-${CONTEXT_MENU_PARENT_ID_PAGE}`,
+            title: i18next.t("background.contextMenu.addToNewCollection"),
+            contexts: ["all"],
+            parentId: CONTEXT_MENU_PARENT_ID_PAGE,
+        });
+        browser.contextMenus.create({
+            id: `collection-new-${CONTEXT_MENU_PARENT_ID_ALL_TABS}`,
+            title: i18next.t("background.contextMenu.addToNewCollection"),
+            contexts: ["all"],
+            parentId: CONTEXT_MENU_PARENT_ID_ALL_TABS,
+        });
+
+        if (Array.isArray(recentlyUsedCollections)) {
+            //! can be heavy
+            //todo optimize
+            const collectionsBasic = new Map(
+                collectionIndex.map((entry) => [entry.id, entry.title])
+            );
+            const collectionsToShow = recentlyUsedCollections
+                .map((id) => {
+                    if (!collectionsBasic.has(id)) return null;
+                    return { id, title: collectionsBasic.get(id) as string };
+                })
+                .filter((col) => col !== null);
+            for (const col of collectionsBasic) {
+                if (collectionsToShow.length >= (contextMenuItemLimit || CONTEXT_MENU_ITEMS_LIMIT))
+                    break;
+                if (!recentlyUsedCollections.includes(col[0])) {
+                    collectionsToShow.push({ id: col[0], title: col[1] });
+                }
+            }
+            collectionsToShow.forEach((col) => {
+                browser.contextMenus.create({
+                    id: `collection-${CONTEXT_MENU_PARENT_ID_PAGE}-${col.id}`,
+                    title: col.title,
+                    contexts: ["all"],
+                    parentId: CONTEXT_MENU_PARENT_ID_PAGE,
+                });
+                browser.contextMenus.create({
+                    id: `collection-${CONTEXT_MENU_PARENT_ID_ALL_TABS}-${col.id}`,
+                    title: col.title,
+                    contexts: ["all"],
+                    parentId: CONTEXT_MENU_PARENT_ID_ALL_TABS,
+                });
+            });
+        }
+    });
 };
 
 //todo : make better backup system
 const createLocalBackup = () =>
-    browser.storage.local
-        .get(["collectionData", "deletedCollectionData"])
-        .then(({ collectionData, deletedCollectionData }) => {
-            if (!collectionData) return;
-            if (Array.isArray(collectionData) && collectionData.length === 0) return;
-            if (!deletedCollectionData) deletedCollectionData = [];
-            console.log("Creating local backup...");
-            return browser.storage.local
-                .set({
-                    backup: {
-                        collectionData,
-                        deletedCollectionData,
-                    },
-                })
-                .then(() => {
-                    const date = new Date().toJSON();
-                    console.log("Local backup created:", date);
-                    browser.storage.local.set({
-                        lastBackup: date,
-                    });
-                    return date;
+    collectionStore.run(async () => {
+        const collectionData = await collectionStore.loadAll();
+        const { deletedCollectionData = [] } = (await browser.storage.local.get(
+            "deletedCollectionData"
+        )) as { deletedCollectionData: DeletedCollection[] };
+        console.log("Creating local backup...");
+        return browser.storage.local
+            .set({
+                backup: {
+                    collectionData,
+                    deletedCollectionData,
+                },
+            })
+            .then(() => {
+                const date = new Date().toJSON();
+                console.log("Local backup created:", date);
+                browser.storage.local.set({
+                    lastBackup: date,
                 });
-        });
+                return date;
+            });
+    });
 
 browser.runtime.onInstalled.addListener((e) => {
     if (e.reason === "update") {
@@ -148,19 +175,12 @@ browser.runtime.onInstalled.addListener((e) => {
                 }
             });
             browser.storage.local
-                .get(["recentlyUsedCollections", "collectionData"])
-                .then(({ recentlyUsedCollections, collectionData }) => {
+                .get("recentlyUsedCollections")
+                .then(({ recentlyUsedCollections }) => {
                     if (!recentlyUsedCollections) {
                         browser.storage.local.set({
                             recentlyUsedCollections: [],
                         });
-                    }
-                    try {
-                        console.log("Parsing collectionData at startup");
-                        const data = z.array(collectionSchema || []).parse(collectionData);
-                        browser.storage.local.set({ collectionData: data });
-                    } catch (e) {
-                        console.error("Error parsing collectionData at startup", e);
                     }
                 });
         })();
@@ -180,27 +200,22 @@ browser.runtime.onInstalled.addListener((e) => {
         });
     }
     (() => {
-        browser.storage.local
-            .get(["collectionData", "deletedCollectionData", "syncState"])
-            .then(({ collectionData, deletedCollectionData }) => {
-                if (collectionData === undefined) {
-                    browser.storage.local.set({ collectionData: [] });
+        browser.storage.local.get("deletedCollectionData").then(({ deletedCollectionData }) => {
+            if (deletedCollectionData === undefined) {
+                browser.storage.local.set({ deletedCollectionData: [] });
+            }
+            GoogleAuthService.isLoggedIn().then((isLoggedIn) => {
+                if (isLoggedIn) {
+                    SyncService.setSyncState((prev) => ({ ...prev, status: "unsynced" }));
+                } else {
+                    SyncService.setSyncState({
+                        status: "error",
+                        error: "Not logged in",
+                        lastSynced: null,
+                    });
                 }
-                if (deletedCollectionData === undefined) {
-                    browser.storage.local.set({ deletedCollectionData: [] });
-                }
-                GoogleAuthService.isLoggedIn().then((isLoggedIn) => {
-                    if (isLoggedIn) {
-                        SyncService.setSyncState((prev) => ({ ...prev, status: "unsynced" }));
-                    } else {
-                        SyncService.setSyncState({
-                            status: "error",
-                            error: "Not logged in",
-                            lastSynced: null,
-                        });
-                    }
-                });
             });
+        });
     })();
     browser.storage.local.set({ contextMenuItemLimit: CONTEXT_MENU_ITEMS_LIMIT });
     browser.alarms.create("backup", {
@@ -208,6 +223,13 @@ browser.runtime.onInstalled.addListener((e) => {
         periodInMinutes: 10,
     });
     setAddPageToCollectionContextMenu();
+    // empty task still runs migration before any page message
+    void collectionStore.run(async () => {});
+});
+
+browser.runtime.onStartup.addListener(() => {
+    // empty task still runs migration before any page message
+    void collectionStore.run(async () => {});
 });
 
 browser.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -219,19 +241,49 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
         console.error("tab or url not found");
         return;
     }
-    const isPage = info.menuItemId.toString().includes(CONTEXT_MENU_PARENT_ID_PAGE);
-    const isAllTabs = info.menuItemId.toString().includes(CONTEXT_MENU_PARENT_ID_ALL_TABS);
-    const id = info.menuItemId
-        .toString()
-        .replace(`-${CONTEXT_MENU_PARENT_ID_PAGE}`, "")
-        .replace(`-${CONTEXT_MENU_PARENT_ID_ALL_TABS}`, "");
-    if (id === "collection-new") {
-        const response = await CollectionManager.makeNewCollection(new Date().toLocaleString());
-        if (response.success) {
-            // this sometimes does not work in firefox
-            // if (info.parentMenuItemId === CONTEXT_MENU_PARENT_ID_PAGE) {
+    await collectionStore.run(async () => {
+        const isPage = info.menuItemId.toString().includes(CONTEXT_MENU_PARENT_ID_PAGE);
+        const isAllTabs = info.menuItemId.toString().includes(CONTEXT_MENU_PARENT_ID_ALL_TABS);
+        const id = info.menuItemId
+            .toString()
+            .replace(`-${CONTEXT_MENU_PARENT_ID_PAGE}`, "")
+            .replace(`-${CONTEXT_MENU_PARENT_ID_ALL_TABS}`, "");
+        if (id === "collection-new") {
+            const response = await CollectionManager.makeNewCollection(new Date().toLocaleString());
+            if (response.success) {
+                // this sometimes does not work in firefox
+                // if (info.parentMenuItemId === CONTEXT_MENU_PARENT_ID_PAGE) {
+                if (isLinkFromPage) {
+                    await CollectionManager.addToCollection(response.data.collection.id, {
+                        id: crypto.randomUUID(),
+                        title: info.linkText || "No title",
+                        url,
+                        img: "",
+                        createdAt: Date.now(),
+                        orderUpdatedAt: Date.now(),
+                    });
+                } else if (isPage) {
+                    await CollectionManager.addToCollection(
+                        response.data.collection.id,
+                        await getDataFromTab(tab)
+                    );
+                } else if (isAllTabs) {
+                    const window = await browser.windows.getCurrent();
+                    if (window?.id)
+                        await CollectionManager.addAllTabsToCollection(
+                            response.data.collection.id,
+                            window.id
+                        );
+                }
+            } else {
+                console.error(response.error);
+            }
+            return;
+        }
+        if (id.startsWith("collection-")) {
+            const collectionId = id.replace("collection-", "") as UUID;
             if (isLinkFromPage) {
-                await CollectionManager.addToCollection(response.data.collection.id, {
+                await CollectionManager.addToCollection(collectionId, {
                     id: crypto.randomUUID(),
                     title: info.linkText || "No title",
                     url,
@@ -240,43 +292,16 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
                     orderUpdatedAt: Date.now(),
                 });
             } else if (isPage) {
-                await CollectionManager.addToCollection(
-                    response.data.collection.id,
-                    await getDataFromTab(tab)
-                );
+                await CollectionManager.addToCollection(collectionId, await getDataFromTab(tab));
+                return;
             } else if (isAllTabs) {
                 const window = await browser.windows.getCurrent();
                 if (window?.id)
-                    await CollectionManager.addAllTabsToCollection(
-                        response.data.collection.id,
-                        window.id
-                    );
+                    await CollectionManager.addAllTabsToCollection(collectionId, window.id);
             }
-        } else {
-            console.error(response.error);
-        }
-        return;
-    }
-    if (id.startsWith("collection-")) {
-        const collectionId = id.replace("collection-", "") as UUID;
-        if (isLinkFromPage) {
-            await CollectionManager.addToCollection(collectionId, {
-                id: crypto.randomUUID(),
-                title: info.linkText || "No title",
-                url,
-                img: "",
-                createdAt: Date.now(),
-                orderUpdatedAt: Date.now(),
-            });
-        } else if (isPage) {
-            await CollectionManager.addToCollection(collectionId, await getDataFromTab(tab));
             return;
-        } else if (isAllTabs) {
-            const window = await browser.windows.getCurrent();
-            if (window?.id) await CollectionManager.addAllTabsToCollection(collectionId, window.id);
         }
-        return;
-    }
+    });
 });
 
 browser.alarms.onAlarm.addListener((alarm) => {
@@ -319,7 +344,25 @@ class CollectionManager {
                 if (change.recentlyUsedCollections) {
                     setAddPageToCollectionContextMenu();
                 }
-                if (change.collectionData || change.deletedCollectionData) {
+                const libraryChanged =
+                    (change.collectionData && change.collectionData.newValue !== undefined) ||
+                    change.collectionIndex ||
+                    change.deletedCollectionData ||
+                    Object.keys(change).some((key) => isCollectionRecordKey(key));
+                /*
+                 * Record deletes are a second storage call after the index write.
+                 * That earlier event already scheduled sync. Scheduling again would
+                 * mark a finished sync as unsynced.
+                 */
+                const recordKeys = Object.keys(change).filter((key) => isCollectionRecordKey(key));
+                const onlyRecordRemovals =
+                    recordKeys.length > 0 &&
+                    recordKeys.every((key) => change[key]?.newValue === undefined) &&
+                    !change.collectionIndex &&
+                    !(change.collectionData && change.collectionData.newValue !== undefined) &&
+                    !change.deletedCollectionData;
+                /* Migration writes records before it is ready. Those events are not user edits. */
+                if (libraryChanged && collectionStore.isReady() && !onlyRecordRemovals) {
                     // - abort sync if syncing
                     // - ignore sync if recently synced
                     if (
@@ -358,23 +401,29 @@ class CollectionManager {
         });
     }
 
+    /** Must run inside {@link collectionStore.run}. */
     static async getCollectionData(): Promise<Collection[]> {
-        const { collectionData } = await browser.storage.local.get("collectionData");
-        return (collectionData as Collection[]) || [];
+        return collectionStore.loadAll();
     }
 
-    static async setCollectionData(data: Collection[]): Promise<void> {
-        await browser.storage.local.set({ collectionData: data });
-    }
-    private static async addToDeletedCollection(data: DeletedCollection[]): Promise<void> {
-        const { deletedCollectionData = [] } = (await browser.storage.local.get(
-            "deletedCollectionData"
-        )) as {
-            deletedCollectionData: DeletedCollection[];
-        };
-        await browser.storage.local.set({
-            deletedCollectionData: [...data, ...deletedCollectionData],
-        });
+    /**
+     * Persists `ordered`. Only `write` records and removed ids are stored as their own keys
+     * (or the whole blob, when migration could not commit).
+     * Tombstones go in the same set as the library write so a sync cannot observe the
+     * deletion without the matching deleted-id record.
+     */
+    static async setCollectionData(
+        ordered: Collection[],
+        write: Collection[],
+        removeIds: UUID[] = [],
+        tombstones: DeletedCollection[] = []
+    ): Promise<void> {
+        let extra: Record<string, unknown> | undefined;
+        if (tombstones.length > 0) {
+            const existing = await this.getDeletedCollectionData();
+            extra = { deletedCollectionData: [...tombstones, ...existing] };
+        }
+        await collectionStore.persist({ ordered, write, removeIds, extra });
     }
     private static async getDeletedCollectionData(): Promise<DeletedCollection[]> {
         const { deletedCollectionData = [] } = (await browser.storage.local.get(
@@ -422,7 +471,7 @@ class CollectionManager {
                 );
             }
 
-            await this.setCollectionData([newCollection, ...collections]);
+            await this.setCollectionData([newCollection, ...collections], [newCollection]);
             this.updateRecentlyUsed(newCollection.id);
             return { success: true, data: { collection: newCollection } };
         } catch (error) {
@@ -437,23 +486,29 @@ class CollectionManager {
             const collections = await this.getCollectionData();
             const idsToRemove = Array.isArray(ids) ? ids : [ids];
             const collectionsRemoved: string[] = [];
+            const removed: Collection[] = [];
             const updatedCollections = collections.filter((col) => {
                 if (idsToRemove.includes(col.id)) {
                     collectionsRemoved.push(col.title);
+                    removed.push(col);
                     return false;
                 }
                 return true;
             });
 
-            await this.setCollectionData(updatedCollections);
             const time = new Date().getTime();
-            this.addToDeletedCollection(idsToRemove.map((id) => ({ id, deletedAt: time })));
+            await this.setCollectionData(
+                updatedCollections,
+                [],
+                idsToRemove,
+                idsToRemove.map((id) => ({ id, deletedAt: time }))
+            );
             // not awaited coz it make other things slow
             this.updateRecentlyUsed("deleted");
 
             return {
                 success: true,
-                data: { removedCollections: collectionsRemoved },
+                data: { removedCollections: collectionsRemoved, removed },
             };
         } catch (error) {
             return { success: false, error: String(error) };
@@ -522,14 +577,19 @@ class CollectionManager {
                     collection.items = collection.items.filter((item) => !removeSet.has(item.id));
                     removedDuplicateCount = removeIds.length;
                     const timestamp = Date.now();
-                    this.addToDeletedCollection(
+                    collection.updatedAt = timestamp;
+                    await this.setCollectionData(
+                        collections,
+                        [collection],
+                        [],
                         removeIds.map((id) => ({ id, deletedAt: timestamp, isItem: true }))
                     );
-                    collection.updatedAt = timestamp;
                 }
             }
 
-            await this.setCollectionData(collections);
+            if (removedDuplicateCount === 0) {
+                await this.setCollectionData(collections, [collection]);
+            }
             this.updateRecentlyUsed(collectionId, 0);
 
             return { success: true, data: { removedDuplicateCount } };
@@ -552,9 +612,11 @@ class CollectionManager {
             const itemIds = Array.isArray(itemId) ? itemId : [itemId];
             collection.items = collection.items.filter((item) => !itemIds.includes(item.id));
 
-            await this.setCollectionData(collections);
             const timestamp = Date.now();
-            this.addToDeletedCollection(
+            await this.setCollectionData(
+                collections,
+                [collection],
+                [],
                 itemIds.map((id) => ({ id, deletedAt: timestamp, isItem: true }))
             );
             this.updateRecentlyUsed(collectionId, 0);
@@ -592,7 +654,7 @@ class CollectionManager {
             item.img = patch.img;
             collection.updatedAt = Date.now();
 
-            await this.setCollectionData(collections);
+            await this.setCollectionData(collections, [collection]);
             this.updateRecentlyUsed(collectionId, 0);
 
             return { success: true, data: { previous } };
@@ -612,6 +674,7 @@ class CollectionManager {
             const collections = await this.getCollectionData();
             const idSet = new Set(collectionIds);
             const allRemoveIds: UUID[] = [];
+            const written: Collection[] = [];
             let collectionCount = 0;
             const timestamp = Date.now();
 
@@ -623,14 +686,17 @@ class CollectionManager {
                 collection.items = collection.items.filter((item) => !removeSet.has(item.id));
                 collection.updatedAt = timestamp;
                 allRemoveIds.push(...removeIds);
+                written.push(collection);
                 collectionCount += 1;
             }
 
             if (allRemoveIds.length > 0) {
-                this.addToDeletedCollection(
+                await this.setCollectionData(
+                    collections,
+                    written,
+                    [],
                     allRemoveIds.map((id) => ({ id, deletedAt: timestamp, isItem: true }))
                 );
-                await this.setCollectionData(collections);
                 this.updateRecentlyUsed("update");
             }
 
@@ -658,7 +724,7 @@ class CollectionManager {
             collection.title = newName;
             collection.updatedAt = Date.now();
 
-            await this.setCollectionData(collections);
+            await this.setCollectionData(collections, [collection]);
             this.updateRecentlyUsed("update");
 
             return {
@@ -681,14 +747,21 @@ class CollectionManager {
             const newOrderMap = new Map(newOrder.map((id, index) => [id, index]));
             const timestamp = Date.now();
             const reordered: Collection[] = new Array(collections.length);
+            const touched: Collection[] = [];
             collections.forEach((collection, idx) => {
                 const index = newOrderMap.get(collection.id);
                 if (index !== undefined) {
-                    if (idx !== index) collection.orderUpdatedAt = timestamp;
+                    if (idx !== index) {
+                        collection.orderUpdatedAt = timestamp;
+                        touched.push(collection);
+                    }
                     reordered[index] = collection;
                 }
             });
-            await this.setCollectionData(reordered.filter(Boolean));
+            await this.setCollectionData(
+                reordered.filter((collection): collection is Collection => Boolean(collection)),
+                touched
+            );
             return { success: true };
         } catch (error) {
             return { success: false, error: String(error) };
@@ -717,7 +790,7 @@ class CollectionManager {
                 }
             });
             collection.items = reorderedItems.filter(Boolean);
-            await this.setCollectionData(collections);
+            await this.setCollectionData(collections, [collection]);
             this.updateRecentlyUsed(colID, 0);
 
             return { success: true };
@@ -728,15 +801,45 @@ class CollectionManager {
 
     static async deleteAllLocalCollectionsData(): CollectionOperationResponse<"DELETE_ALL_LOCAL_COLLECTIONS_DATA"> {
         try {
-            await browser.storage.local.set({
-                collectionData: [],
-                deletedCollectionData: [],
+            const existing = await this.getCollectionData();
+            await collectionStore.persist({
+                ordered: [],
+                write: [],
+                removeIds: existing.map((collection) => collection.id),
+                extra: { deletedCollectionData: [] },
             });
             this.updateRecentlyUsed("deleted");
             return { success: true };
         } catch (error) {
             return { success: false, error: String(error) };
         }
+    }
+
+    /** Item URLs for the given collections, in library order. Optional item id filter. */
+    static async collectCollectionUrls(collectionIds: UUID[], itemIds?: UUID[]): Promise<string[]> {
+        const wantCollections = new Set(collectionIds);
+        const wantItems = itemIds ? new Set(itemIds) : null;
+        const collections = await this.getCollectionData();
+        const urls: string[] = [];
+        for (const collection of collections) {
+            if (!wantCollections.has(collection.id)) continue;
+            for (const item of collection.items) {
+                if (wantItems && !wantItems.has(item.id)) continue;
+                if (item.url) urls.push(item.url);
+            }
+        }
+        return urls;
+    }
+
+    /** Copy text for the given collections, in library order. */
+    static async formatCollectionsCopy(collectionIds: UUID[], format: string): Promise<string> {
+        const wantCollections = new Set(collectionIds);
+        const collections = await this.getCollectionData();
+        return collections
+            .filter((collection) => wantCollections.has(collection.id))
+            .map((collection) => formatCopyData(format, collection.items, collection.title))
+            .filter(Boolean)
+            .join("\n\n");
     }
 
     static async exportData(): CollectionOperationResponse<"EXPORT_DATA"> {
@@ -751,15 +854,12 @@ class CollectionManager {
     static async importData(data: Collection[]): CollectionOperationResponse<"IMPORT_DATA"> {
         try {
             const collections = await this.getCollectionData();
+            const previous = collections.map((collection) => structuredClone(collection));
             const deletedCollectionData = await this.getDeletedCollectionData();
-            const deletedMap = new Map(deletedCollectionData.map((e) => [e.id, e]));
             const parsedData = z.array(collectionSchema).parse(data);
             parsedData.reverse().forEach((newCol) => {
                 const existingIndex = collections.findIndex((col) => col.id === newCol.id);
                 if (existingIndex >= 0) {
-                    if (deletedMap.has(newCol.id)) {
-                        deletedMap.delete(newCol.id);
-                    }
                     const existingItemIds = collections[existingIndex].items.map((e) => e.id);
                     newCol.items.forEach((item) => {
                         if (!existingItemIds.includes(item.id)) {
@@ -770,9 +870,17 @@ class CollectionManager {
                     collections.unshift(newCol);
                 }
             });
-            await browser.storage.local.set({
-                collectionData: collections,
-                deletedCollectionData: Array.from(deletedMap.values()),
+            const { write, removeIds } = selectChangedCollections(previous, collections);
+            await collectionStore.persist({
+                ordered: collections,
+                write,
+                removeIds,
+                extra: {
+                    deletedCollectionData: dropTombstonesForImported(
+                        deletedCollectionData,
+                        parsedData
+                    ),
+                },
             });
             this.updateRecentlyUsed("update");
             return { success: true };
@@ -805,9 +913,13 @@ class CollectionManager {
                     .array(deletedCollectionItemSchema)
                     .parse(backup.deletedCollectionData);
             }
-            await browser.storage.local.set({
-                collectionData: parsedCollection,
-                deletedCollectionData: parsedDeletedCollection,
+            const previous = await this.getCollectionData();
+            const { write, removeIds } = selectChangedCollections(previous, parsedCollection);
+            await collectionStore.persist({
+                ordered: parsedCollection,
+                write,
+                removeIds,
+                extra: { deletedCollectionData: parsedDeletedCollection },
             });
             this.updateRecentlyUsed("update");
             return { success: true };
@@ -826,14 +938,20 @@ class CollectionManager {
         }
     }
 
-    private static async updateRecentlyUsed(
+    /**
+     * The delay stays outside the write queue so a recent-list refresh cannot block edits.
+     */
+    private static updateRecentlyUsed(
         id: UUID | "deleted" | "update",
         delay = this.WAIT_TIME_BEFORE_UPDATING_RECENTLY_USED
-    ): Promise<void> {
-        if (delay) {
-            await wait(delay);
-        }
+    ): void {
+        void (async () => {
+            if (delay) await wait(delay);
+            await collectionStore.run(() => this.applyRecentlyUsed(id));
+        })();
+    }
 
+    private static async applyRecentlyUsed(id: UUID | "deleted" | "update"): Promise<void> {
         const { recentlyUsedCollections = [] } = (await browser.storage.local.get(
             "recentlyUsedCollections"
         )) as {
@@ -841,9 +959,10 @@ class CollectionManager {
         };
 
         if (id === "deleted") {
-            const collections = await this.getCollectionData();
-            const validIds = collections.map((col) => col.id);
-            const updatedList = recentlyUsedCollections.filter((id) => validIds.includes(id));
+            const validIds = new Set(collectionStore.indexEntries().map((entry) => entry.id));
+            const updatedList = recentlyUsedCollections.filter((recentId) =>
+                validIds.has(recentId)
+            );
             await browser.storage.local.set({
                 recentlyUsedCollections: updatedList,
             });
@@ -902,130 +1021,197 @@ browser.runtime.onMessage.addListener(
             return { success: false, error: "Invalid message format" };
         }
         try {
-            switch (message.type) {
-                case "MAKE_NEW_COLLECTION":
-                    return await CollectionManager.makeNewCollection(
-                        message.payload.title,
-                        message.payload.items,
-                        {
-                            activeTabId: message.payload.fillByData?.activeTabId,
-                            activeWindowId: message.payload.fillByData?.activeWindowId,
+            const respond = async (): Promise<MessageResponse<CollectionMessage>> => {
+                switch (message.type) {
+                    case "MAKE_NEW_COLLECTION":
+                        return await CollectionManager.makeNewCollection(
+                            message.payload.title,
+                            message.payload.items,
+                            {
+                                activeTabId: message.payload.fillByData?.activeTabId,
+                                activeWindowId: message.payload.fillByData?.activeWindowId,
+                            }
+                        );
+                    case "REMOVE_COLLECTIONS":
+                        return await CollectionManager.removeCollections(message.payload);
+                    case "ADD_TO_COLLECTION":
+                        return await CollectionManager.addToCollection(
+                            message.payload.collectionId,
+                            message.payload.items
+                        );
+                    case "ADD_TAB_TO_COLLECTION":
+                        return await CollectionManager.addTabToCollection(
+                            message.payload.collectionId,
+                            message.payload.tabId
+                        );
+                    case "ADD_ALL_TABS_TO_COLLECTION":
+                        return await CollectionManager.addAllTabsToCollection(
+                            message.payload.collectionId,
+                            message.payload.windowId
+                        );
+                    case "REMOVE_FROM_COLLECTION":
+                        return await CollectionManager.removeFromCollection(
+                            message.payload.collectionId,
+                            message.payload.itemId
+                        );
+                    case "UPDATE_COLLECTION_ITEM":
+                        return await CollectionManager.updateCollectionItem(
+                            message.payload.collectionId,
+                            message.payload.itemId,
+                            {
+                                title: message.payload.title,
+                                url: message.payload.url,
+                                img: message.payload.img,
+                            }
+                        );
+                    case "REMOVE_COLLECTION_DUPLICATES":
+                        return await CollectionManager.removeCollectionDuplicates(
+                            message.payload.collectionIds,
+                            message.payload.keep
+                        );
+                    case "RENAME_COLLECTION":
+                        return await CollectionManager.renameCollection(
+                            message.payload.id,
+                            message.payload.newName
+                        );
+                    case "CHANGE_COLLECTION_ORDER":
+                        return await CollectionManager.changeCollectionOrder(message.payload);
+                    case "CHANGE_COLLECTION_ITEM_ORDER":
+                        return await CollectionManager.changeCollectionItemOrder(
+                            message.payload.colID,
+                            message.payload.newOrder
+                        );
+                    case "SEARCH_COLLECTIONS": {
+                        /* Clone under the queue, then scan outside it so an add is not blocked on the scan. */
+                        const collections = await collectionStore.run(async () =>
+                            structuredClone(await CollectionManager.getCollectionData())
+                        );
+                        return {
+                            success: true,
+                            data: {
+                                hits: findDeepCollectionHits(collections, message.payload.query),
+                            },
+                        };
+                    }
+                    case "OPEN_COLLECTION_URLS": {
+                        const urls = await collectionStore.run(() =>
+                            CollectionManager.collectCollectionUrls(
+                                message.payload.collectionIds,
+                                message.payload.itemIds
+                            )
+                        );
+                        await openStoredUrls(urls, message.payload.target);
+                        return { success: true, data: { urlCount: urls.length } };
+                    }
+                    case "COPY_COLLECTIONS": {
+                        const text = await collectionStore.run(() =>
+                            CollectionManager.formatCollectionsCopy(
+                                message.payload.collectionIds,
+                                message.payload.format
+                            )
+                        );
+                        return { success: true, data: { text } };
+                    }
+                    case "EXPORT_DATA":
+                        return await CollectionManager.exportData();
+                    case "IMPORT_DATA":
+                        return await CollectionManager.importData(message.payload);
+                    case "RESTORE_BACKUP":
+                        return await CollectionManager.restoreBackup();
+                    case "CREATE_LOCAL_BACKUP":
+                        return await CollectionManager.createLocalBackup();
+                    case "SET_COLLECTIONS_DANGEROUSLY":
+                        await collectionStore.run(async () => {
+                            const previous = await collectionStore.loadAll();
+                            const next = message.payload;
+                            const { write, removeIds } = selectChangedCollections(previous, next);
+                            const { deletedCollectionData = [] } = (await browser.storage.local.get(
+                                "deletedCollectionData"
+                            )) as {
+                                deletedCollectionData: DeletedCollection[];
+                            };
+                            await collectionStore.persist({
+                                ordered: next,
+                                write,
+                                removeIds,
+                                extra: {
+                                    deletedCollectionData: planTombstonesAfterReplace(
+                                        deletedCollectionData,
+                                        previous,
+                                        next
+                                    ),
+                                },
+                            });
+                        });
+                        return { success: true };
+                    case "SET_APP_SETTING":
+                        return await CollectionManager.updateAppSetting(message.payload);
+                    //
+                    case "GOOGLE_DRIVE_LOGIN_STATUS":
+                        return {
+                            success: true,
+                            data: { isLoggedIn: await GoogleAuthService.isLoggedIn() },
+                        };
+                    case "LOGIN_GOOGLE_DRIVE": {
+                        const isLoggedIn = await GoogleAuthService.isLoggedIn();
+                        if (isLoggedIn) {
+                            return { success: true };
                         }
-                    );
-                case "REMOVE_COLLECTIONS":
-                    return await CollectionManager.removeCollections(message.payload);
-                case "ADD_TO_COLLECTION":
-                    return await CollectionManager.addToCollection(
-                        message.payload.collectionId,
-                        message.payload.items
-                    );
-                case "ADD_TAB_TO_COLLECTION":
-                    return await CollectionManager.addTabToCollection(
-                        message.payload.collectionId,
-                        message.payload.tabId
-                    );
-                case "ADD_ALL_TABS_TO_COLLECTION":
-                    return await CollectionManager.addAllTabsToCollection(
-                        message.payload.collectionId,
-                        message.payload.windowId
-                    );
-                case "REMOVE_FROM_COLLECTION":
-                    return await CollectionManager.removeFromCollection(
-                        message.payload.collectionId,
-                        message.payload.itemId
-                    );
-                case "UPDATE_COLLECTION_ITEM":
-                    return await CollectionManager.updateCollectionItem(
-                        message.payload.collectionId,
-                        message.payload.itemId,
-                        {
-                            title: message.payload.title,
-                            url: message.payload.url,
-                            img: message.payload.img,
-                        }
-                    );
-                case "REMOVE_COLLECTION_DUPLICATES":
-                    return await CollectionManager.removeCollectionDuplicates(
-                        message.payload.collectionIds,
-                        message.payload.keep
-                    );
-                case "RENAME_COLLECTION":
-                    return await CollectionManager.renameCollection(
-                        message.payload.id,
-                        message.payload.newName
-                    );
-                case "CHANGE_COLLECTION_ORDER":
-                    return await CollectionManager.changeCollectionOrder(message.payload);
-                case "CHANGE_COLLECTION_ITEM_ORDER":
-                    return await CollectionManager.changeCollectionItemOrder(
-                        message.payload.colID,
-                        message.payload.newOrder
-                    );
-                case "EXPORT_DATA":
-                    return await CollectionManager.exportData();
-                case "IMPORT_DATA":
-                    return await CollectionManager.importData(message.payload);
-                case "RESTORE_BACKUP":
-                    return await CollectionManager.restoreBackup();
-                case "CREATE_LOCAL_BACKUP":
-                    return await CollectionManager.createLocalBackup();
-                case "SET_COLLECTIONS_DANGEROUSLY":
-                    await CollectionManager.setCollectionData(message.payload);
-                    return { success: true };
-                case "SET_APP_SETTING":
-                    return await CollectionManager.updateAppSetting(message.payload);
-                //
-                case "GOOGLE_DRIVE_LOGIN_STATUS":
-                    return {
-                        success: true,
-                        data: { isLoggedIn: await GoogleAuthService.isLoggedIn() },
-                    };
-                case "LOGIN_GOOGLE_DRIVE": {
-                    const isLoggedIn = await GoogleAuthService.isLoggedIn();
-                    if (isLoggedIn) {
+                        await GoogleAuthService.getValidToken(true);
+                        SyncService.setSyncState((prev) => ({ ...prev, status: "unsynced" }));
                         return { success: true };
                     }
-                    await GoogleAuthService.getValidToken(true);
-                    SyncService.setSyncState((prev) => ({ ...prev, status: "unsynced" }));
-                    return { success: true };
-                }
-                case "LOGOUT_GOOGLE_DRIVE":
-                    await GoogleAuthService.logout();
-                    SyncService.setSyncState({
-                        status: "not-authenticated",
-                        lastSynced: null,
-                    });
-                    return { success: true };
-                case "GOOGLE_DRIVE_USER_INFO": {
-                    const data = await GoogleAuthService.getUserInfo();
-                    if (!data) {
-                        return { success: true, data: null };
+                    case "LOGOUT_GOOGLE_DRIVE":
+                        await GoogleAuthService.logout();
+                        SyncService.setSyncState({
+                            status: "not-authenticated",
+                            lastSynced: null,
+                        });
+                        return { success: true };
+                    case "GOOGLE_DRIVE_USER_INFO": {
+                        const data = await GoogleAuthService.getUserInfo();
+                        if (!data) {
+                            return { success: true, data: null };
+                        }
+                        return { success: true, data };
                     }
-                    return { success: true, data };
-                }
 
-                case "GOOGLE_DRIVE_SYNC_NOW": {
-                    const isSafe = await SyncService.isSafeToSync();
-                    if (isSafe.reason.syncingInProgress) {
-                        return { success: false, error: "Syncing in progress" };
+                    case "GOOGLE_DRIVE_SYNC_NOW": {
+                        const isSafe = await SyncService.isSafeToSync();
+                        if (isSafe.reason.syncingInProgress) {
+                            return { success: false, error: "Syncing in progress" };
+                        }
+                        await SyncService.syncNow();
+                        return { success: true };
                     }
-                    await SyncService.syncNow();
-                    return { success: true };
-                }
-                case "GET_GOOGLE_DRIVE_SYNC_STATE": {
-                    const state = await SyncService.getSyncState();
-                    return { success: true, data: state };
-                }
-                case "DELETE_ALL_LOCAL_COLLECTIONS_DATA":
-                    return await CollectionManager.deleteAllLocalCollectionsData();
-                case "DELETE_ALL_GDRIVE_SYCNED_COLLECTION_DATA": {
-                    await SyncService.clearSyncData();
-                    return { success: true };
-                }
+                    case "GET_GOOGLE_DRIVE_SYNC_STATE": {
+                        const state = await SyncService.getSyncState();
+                        return { success: true, data: state };
+                    }
+                    case "DELETE_ALL_LOCAL_COLLECTIONS_DATA":
+                        return await CollectionManager.deleteAllLocalCollectionsData();
+                    case "DELETE_ALL_GDRIVE_SYCNED_COLLECTION_DATA": {
+                        await SyncService.clearSyncData();
+                        return { success: true };
+                    }
 
-                default:
-                    return { success: false, error: "Unknown operation type" };
-            }
+                    default:
+                        return { success: false, error: "Unknown operation type" };
+                }
+            };
+            const skipsQueue =
+                message.type === "SET_APP_SETTING" ||
+                message.type.startsWith("GOOGLE_") ||
+                message.type.startsWith("GET_GOOGLE") ||
+                message.type.startsWith("LOGIN_") ||
+                message.type.startsWith("LOGOUT_") ||
+                message.type === "DELETE_ALL_GDRIVE_SYCNED_COLLECTION_DATA" ||
+                /* These take a short locked read, then finish outside the write queue. */
+                message.type === "SEARCH_COLLECTIONS" ||
+                message.type === "OPEN_COLLECTION_URLS" ||
+                message.type === "COPY_COLLECTIONS";
+            if (skipsQueue) return await respond();
+            return await collectionStore.run(respond);
         } catch (error) {
             return { success: false, error: String(error) };
         }
