@@ -208,6 +208,10 @@ export const collectionItemViewSettingSchema = z.object({
     filtersOpen: z.boolean().default(false),
 });
 
+/*
+ * Missing nested objects are prefaulted so the object schema still parses
+ * them and applies field defaults. default() expects the full output shape.
+ */
 export const appSettingSchema = z
     .object({
         version: z.number().default(1),
@@ -216,7 +220,7 @@ export const appSettingSchema = z
                 size: z.number().default(16),
                 family: z.string().default("Inter"),
             })
-            .default({}),
+            .prefault({}),
         copyDataFormat: z.string().default("{{url}}"),
         /**
          * When true, adding a URL that already exists in that collection removes older
@@ -224,9 +228,9 @@ export const appSettingSchema = z
          */
         autoRemoveDuplicateUrls: z.boolean().default(false),
         /** Persisted Collection View search-mode / sort / filters panel. */
-        collectionListView: collectionListViewSettingSchema.default({}),
+        collectionListView: collectionListViewSettingSchema.prefault({}),
         /** Persisted Collection Item View sort / filters panel. */
-        collectionItemView: collectionItemViewSettingSchema.default({}),
+        collectionItemView: collectionItemViewSettingSchema.prefault({}),
     })
     .strip();
 export const initAppSetting = appSettingSchema.parse({});
