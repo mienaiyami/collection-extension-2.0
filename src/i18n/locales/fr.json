@@ -159,7 +159,8 @@
         "deleteCollectionsConfirm": "Je comprends que cela supprimera définitivement les collections sélectionnées et leurs éléments.",
         "openManyTitle": "Ouvrir beaucoup de liens ?",
         "openManyWarning": "Vous allez ouvrir {{count}} liens. Cela peut ralentir ou même faire planter le navigateur.",
-        "openManyConfirm": "Ouvrir"
+        "openManyConfirm": "Ouvrir",
+        "reorderOff": "Le glisser-déposer pour réordonner est désactivé au-delà de {{count}} éléments."
     },
     "tooltips": {
         "settings": "Paramètres",

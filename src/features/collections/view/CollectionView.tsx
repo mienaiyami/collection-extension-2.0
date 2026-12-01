@@ -298,6 +298,11 @@ const CollectionView = () => {
                                 scrollPosRef.current = e.currentTarget.scrollTop;
                             }}
                         >
+                            {!mountEveryRow ? (
+                                <p className="px-1 pb-2 text-muted-foreground text-xs">
+                                    {t("collections.reorderOff", { count: LIST_REORDER_CEILING })}
+                                </p>
+                            ) : null}
                             {mountEveryRow ? (
                                 <Reorder.Group
                                     axis="y"
@@ -333,28 +338,31 @@ const CollectionView = () => {
                                     ))}
                                 </Reorder.Group>
                             ) : (
-                                <VirtualRows
-                                    items={visibleCollections}
-                                    estimateSize={COLLECTION_ROW_ESTIMATE}
-                                    scrollRef={ref}
-                                    getKey={(collection) => collection.id}
-                                    renderItem={(collection) => (
-                                        <Collection
-                                            item={collection}
-                                            inReorderGroup={false}
-                                            canDrag={false}
-                                            isSelected={selected.includes(collection.id)}
-                                            anySelected={selected.length > 0}
-                                            changeSelected={changeSelected}
-                                            onShiftPlusClick={onShiftPlusClick}
-                                            requestOpenMany={requestOpenMany}
-                                            onRemoveDuplicates={(collectionId) =>
-                                                openForCollections([collectionId])
-                                            }
-                                            onDragEnd={() => {}}
-                                        />
-                                    )}
-                                />
+                                // same inset as the reorder list, so crossing the ceiling does not shift rows
+                                <div className="p-1">
+                                    <VirtualRows
+                                        items={visibleCollections}
+                                        estimateSize={COLLECTION_ROW_ESTIMATE}
+                                        scrollRef={ref}
+                                        getKey={(collection) => collection.id}
+                                        renderItem={(collection) => (
+                                            <Collection
+                                                item={collection}
+                                                inReorderGroup={false}
+                                                canDrag={false}
+                                                isSelected={selected.includes(collection.id)}
+                                                anySelected={selected.length > 0}
+                                                changeSelected={changeSelected}
+                                                onShiftPlusClick={onShiftPlusClick}
+                                                requestOpenMany={requestOpenMany}
+                                                onRemoveDuplicates={(collectionId) =>
+                                                    openForCollections([collectionId])
+                                                }
+                                                onDragEnd={() => {}}
+                                            />
+                                        )}
+                                    />
+                                </div>
                             )}
                         </div>
                     )}

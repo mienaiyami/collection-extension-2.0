@@ -400,28 +400,36 @@ const CollectionItemView = () => {
                                 })}
                             </Reorder.Group>
                         ) : (
-                            <VirtualRows
-                                items={visibleItemsOrder}
-                                estimateSize={ITEM_ROW_ESTIMATE}
-                                scrollRef={itemScrollRef}
-                                getKey={(itemId) => itemId}
-                                renderItem={(itemId) => {
-                                    const item = currentCollectionItemsMap?.get(itemId);
-                                    if (!item) return null;
-                                    return (
-                                        <CollectionItem
-                                            {...item}
-                                            inReorderGroup={false}
-                                            changeSelected={changeSelected}
-                                            isSelected={selected.includes(item.id)}
-                                            anySelected={selected.length > 0}
-                                            onShiftPlusClick={onShiftPlusClick}
-                                            canDrag={false}
-                                            onDragEnd={() => {}}
-                                        />
-                                    );
-                                }}
-                            />
+                            <>
+                                <p className="px-3 pt-3 pb-2 text-muted-foreground text-xs">
+                                    {t("collections.reorderOff", { count: LIST_REORDER_CEILING })}
+                                </p>
+                                {/* same horizontal inset as the reorder list */}
+                                <div className="px-3 pb-3">
+                                    <VirtualRows
+                                        items={visibleItemsOrder}
+                                        estimateSize={ITEM_ROW_ESTIMATE}
+                                        scrollRef={itemScrollRef}
+                                        getKey={(itemId) => itemId}
+                                        renderItem={(itemId) => {
+                                            const item = currentCollectionItemsMap?.get(itemId);
+                                            if (!item) return null;
+                                            return (
+                                                <CollectionItem
+                                                    {...item}
+                                                    inReorderGroup={false}
+                                                    changeSelected={changeSelected}
+                                                    isSelected={selected.includes(item.id)}
+                                                    anySelected={selected.length > 0}
+                                                    onShiftPlusClick={onShiftPlusClick}
+                                                    canDrag={false}
+                                                    onDragEnd={() => {}}
+                                                />
+                                            );
+                                        }}
+                                    />
+                                </div>
+                            </>
                         )}
                     </div>
                 </div>
