@@ -5,6 +5,7 @@
 - feat: Google Drive sync still merges a file saved by an older version, then uploads it with a version number. A file stamped with a different version is left alone. The sync message says whether to update the extension on each device, or to open the extension again.
 - dev: end-to-end tests for long lists, the storage move, and a mocked Google Drive sync live in the demo package, next to the tours.
 - dev: the release script can submit to Edge, uses Chrome Web Store API v2, and submits Chrome, Edge, and Firefox together. Automated tests cover this. A real release is still needed to confirm each store.
+- dev: `pnpm build` writes the Chromium background. `pnpm build:firefox` writes the Firefox event page, which is what `about:debugging` can load. `pnpm build:zip` is unchanged and is still what release uploads.
 
 ### For everyday use
 

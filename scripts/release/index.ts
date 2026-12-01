@@ -61,12 +61,15 @@ const runCommand = (
         });
     });
 
-/** Rebuild dist with Firefox `background.scripts` before AMO sign. */
+/**
+ * Rebuilds dist with the Firefox package script before AMO sign.
+ * That script sets BROWSER itself, so a value inherited from the release
+ * process cannot select a different background.
+ */
 const buildFirefoxDist = (): Promise<void> => {
     log("Building Firefox dist...");
-    return runCommand("firefox build", "vite", ["build"], {
+    return runCommand("firefox build", "pnpm", ["run", "build:firefox"], {
         cwd: ROOT,
-        env: { ...process.env, BROWSER: "firefox" },
     });
 };
 

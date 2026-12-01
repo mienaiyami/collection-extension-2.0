@@ -15,7 +15,7 @@ What the release script does:
 
 1. Annotated git tag `v{version}` + `git push --tags`
 2. Then, concurrently (one store failing does not stop the others; failures are listed at the end):
-   - Firefox: rebuild `dist/` with `BROWSER=firefox`, then `web-ext sign --approval-timeout=0` (submits without waiting for review)
+   - Firefox: rebuild `dist/` with `pnpm build:firefox`, then `web-ext sign --approval-timeout=0` (submits without waiting for review)
    - Chrome (API v2): upload `build.zip`, wait for processing, submit for review
    - Edge: upload `build.zip`, wait for processing, submit, wait for validation (skipped unless `EDGE_*` env vars are set)
 

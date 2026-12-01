@@ -50,7 +50,8 @@ pnpm install
 ### Available Scripts
 
 - `pnpm dev` - Start development server with hot reloading
-- `pnpm build` - Build the extension for production
+- `pnpm build` - Build the Chromium package (`background.service_worker`)
+- `pnpm build:firefox` - Build the Firefox package (`background.scripts`)
 - `pnpm build:zip` - Build and create a zip file for distribution
 - `pnpm lint` - Run ESLint to check code quality
 - `pnpm tslint` - Run TypeScript compiler check
@@ -68,7 +69,7 @@ pnpm install
 
 #### Firefox
 
-1. Run `pnpm build`
+1. Run `pnpm build:firefox`
 2. Open `about:debugging`
 3. Click "This Firefox"
 4. Click "Load Temporary Add-on"

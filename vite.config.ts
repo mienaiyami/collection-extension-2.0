@@ -5,7 +5,11 @@ import { type PluginOption, defineConfig } from "vite";
 import packageJson from "./package.json";
 
 const isDev = process.env.NODE_ENV === "development";
-/** Firefox needs `scripts`; Chrome/Edge reject `scripts` alongside `service_worker`. */
+/*
+ * Package scripts set BROWSER before Vite starts. Only the Firefox script
+ * selects an event-page background. Any other value keeps the service-worker
+ * background, and the Chromium script sets one so a leftover shell value cannot.
+ */
 const isFirefox = process.env.BROWSER === "firefox";
 
 const manifest = {

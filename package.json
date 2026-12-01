@@ -10,7 +10,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && cross-env BROWSER=chromium vite build",
+    "build:firefox": "tsc && cross-env BROWSER=firefox vite build",
     "build:zip": "tsc && vite build && powershell -ExecutionPolicy Bypass -Command \"Compress-Archive -Path ./dist/* -DestinationPath ./build.zip -Force\"",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
@@ -71,6 +72,7 @@
     "@types/wicg-file-system-access": "^2020.9.6",
     "@vitejs/plugin-react-swc": "^3.3.2",
     "autoprefixer": "^10.4.15",
+    "cross-env": "^10.1.0",
     "dotenv": "^16.4.7",
     "husky": "^9.1.7",
     "lint-staged": "^15.2.11",
