@@ -62,9 +62,19 @@ export type CollectionOperation =
               title: string;
               url: string;
               img: string;
+              /** Null deletes the stored note. Messaging drops `undefined`, so null is the clear signal. */
+              content: NonNullable<CollectionItem["content"]> | null;
+              /** Null deletes the stored row tint. */
+              color: NonNullable<CollectionItem["color"]> | null;
           };
           response: {
-              previous: Pick<CollectionItem, "title" | "url" | "img">;
+              previous: {
+                  title: string;
+                  url: string;
+                  img: string;
+                  content: NonNullable<CollectionItem["content"]> | null;
+                  color: NonNullable<CollectionItem["color"]> | null;
+              };
           };
       }
     | {

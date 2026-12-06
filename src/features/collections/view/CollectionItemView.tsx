@@ -28,12 +28,13 @@ import { useAppContext } from "@/features/layout/App";
 import { useAppSetting } from "@/hooks/appSetting-provider";
 import { useCollectionOperations } from "@/hooks/useCollectionOperations";
 import { Reorder } from "framer-motion";
-import { CopyPlus, FilePlus, MoreHorizontal, Trash, X } from "lucide-react";
+import { CopyPlus, FilePlus, MoreHorizontal, StickyNote, Trash, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import AddUrlManualDialog from "../AddUrlManualDialog";
 import CollectionItem from "../item/CollectionItem";
+import EditCollectionItemDialog from "../item/EditCollectionItemDialog";
 import SearchSortControls from "../search-sort/search-sort-controls";
 import { useCollectionItemSearchSort } from "../search-sort/use-collection-item-search-sort";
 import { applyRangeSelection, pruneSelectionToVisible } from "../selection/range-select";
@@ -46,6 +47,7 @@ const CollectionItemView = () => {
     const { t } = useTranslation();
 
     const [selected, setSelected] = useState<UUID[]>([]);
+    const [createNoteOpen, setCreateNoteOpen] = useState(false);
 
     const [itemsOrder, setItemsOrder] = useState<UUID[]>([]);
     /* Anchor for Shift+click range selection (select vs deselect mode). */
@@ -198,7 +200,7 @@ const CollectionItemView = () => {
                 <div className="grid min-h-full grid-rows-[auto_auto_1fr]">
                     <SearchSortControls {...controlsProps} />
                     {selected.length === 0 && (
-                        <div className="grid h-12 grid-cols-[1fr_1px_1fr_1px_0.4fr] items-center border-border border-b p-1">
+                        <div className="flex h-12 w-full items-center gap-1 border-border border-b p-1">
                             <TooltipProvider
                                 disableHoverableContent
                                 delayDuration={200}
@@ -208,6 +210,7 @@ const CollectionItemView = () => {
                                     <TooltipTrigger asChild>
                                         <Button
                                             variant={"ghost"}
+                                            className="flex-1"
                                             onClick={() => {
                                                 operations.addActiveTabToCollection(
                                                     currentCollection.id
@@ -227,6 +230,7 @@ const CollectionItemView = () => {
                                     <TooltipTrigger asChild>
                                         <Button
                                             variant={"ghost"}
+                                            className="flex-1"
                                             onClick={() => {
                                                 operations.addAllTabsToCollection(
                                                     currentCollection.id
@@ -239,6 +243,22 @@ const CollectionItemView = () => {
                                     </TooltipTrigger>
                                     <TooltipContent side="bottom">
                                         {t("tooltips.addAllTabs")}
+                                    </TooltipContent>
+                                </Tooltip>
+                                <Separator orientation="vertical" />
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Button
+                                            variant={"ghost"}
+                                            className="flex-1"
+                                            aria-label={t("tooltips.newNote")}
+                                            onClick={() => setCreateNoteOpen(true)}
+                                        >
+                                            <StickyNote />
+                                        </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="bottom">
+                                        {t("tooltips.newNote")}
                                     </TooltipContent>
                                 </Tooltip>
                                 <Separator orientation="vertical" />
@@ -433,6 +453,15 @@ const CollectionItemView = () => {
                         )}
                     </div>
                 </div>
+                {inCollectionView ? (
+                    <EditCollectionItemDialog
+                        open={createNoteOpen}
+                        onOpenChange={setCreateNoteOpen}
+                        collectionId={inCollectionView}
+                        item={null}
+                        initialTab="note"
+                    />
+                ) : null}
                 <AlertDialogContent
                     onKeyDown={(e) => {
                         e.stopPropagation();

@@ -6,6 +6,11 @@ import {
     getDuplicateItemIdsToRemove,
     getOlderDuplicateIdsAfterAdd,
 } from "./features/collections/duplicates/dedupe";
+import {
+    type ItemFieldSnapshot,
+    applyItemPatch,
+    snapshotItemFields,
+} from "./features/collections/item/edit-item";
 import { findDeepCollectionHits } from "./features/collections/search-sort/logic";
 import { collectionStore } from "./features/collections/storage/collection-store";
 import {
@@ -628,13 +633,14 @@ class CollectionManager {
     }
 
     /**
-     * Updates title/url/img for one item in a collection.
+     * Updates one item's title, URL, image, note, and row tint.
      * Touches collection `updatedAt` so sync sees the change.
+     * Does not change the item's `orderUpdatedAt`, so editing a note does not reorder the row.
      */
     static async updateCollectionItem(
         collectionId: UUID,
         itemId: UUID,
-        patch: Pick<CollectionItem, "title" | "url" | "img">
+        patch: ItemFieldSnapshot
     ): CollectionOperationResponse<"UPDATE_COLLECTION_ITEM"> {
         try {
             const collections = await this.getCollectionData();
@@ -643,15 +649,14 @@ class CollectionManager {
                 return { success: false, error: "Collection not found." };
             }
 
-            const item = collection.items.find((entry) => entry.id === itemId);
+            const itemIndex = collection.items.findIndex((entry) => entry.id === itemId);
+            const item = collection.items[itemIndex];
             if (!item) {
                 return { success: false, error: "Item not found." };
             }
 
-            const previous = { title: item.title, url: item.url, img: item.img };
-            item.title = patch.title;
-            item.url = patch.url;
-            item.img = patch.img;
+            const previous = snapshotItemFields(item);
+            collection.items[itemIndex] = applyItemPatch(item, patch);
             collection.updatedAt = Date.now();
 
             await this.setCollectionData(collections, [collection]);
@@ -1062,6 +1067,8 @@ browser.runtime.onMessage.addListener(
                                 title: message.payload.title,
                                 url: message.payload.url,
                                 img: message.payload.img,
+                                content: message.payload.content,
+                                color: message.payload.color,
                             }
                         );
                     case "REMOVE_COLLECTION_DUPLICATES":

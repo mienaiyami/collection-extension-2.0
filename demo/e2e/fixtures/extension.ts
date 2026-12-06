@@ -28,7 +28,7 @@ export const bootExtension = async (
     const context = await chromium.launchPersistentContext(userDataDir, {
         channel: "chromium",
         headless: true,
-        viewport: { width: 480, height: 900 },
+        viewport: { width: 576, height: 900 },
         args: [
             `--disable-extensions-except=${distDir}`,
             `--load-extension=${distDir}`,
@@ -123,7 +123,7 @@ export const openSidePanel = async (
     readyText: string
 ): Promise<Page> => {
     const page = await context.newPage();
-    await page.setViewportSize({ width: 480, height: 900 });
+    await page.setViewportSize({ width: 576, height: 900 });
     await page.goto(`chrome-extension://${extensionId}/side_panel.html`, {
         waitUntil: "domcontentloaded",
     });

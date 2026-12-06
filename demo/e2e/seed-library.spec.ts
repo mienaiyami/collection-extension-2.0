@@ -138,9 +138,10 @@ test.describe("demo seed", () => {
         await app.locator("[data-url-id]").filter({ hasText: "Methodology Draft" }).click({
             button: "right",
         });
-        await app.getByRole("menuitem", { name: "Edit" }).click();
+        await app.getByRole("menuitem", { name: "Edit link" }).click();
         await expect(app.getByRole("heading", { name: "Edit" })).toBeVisible();
         await app.locator("#edit-item-title").fill("Methodology Draft (edited)");
+        app.once("dialog", (dialog) => dialog.accept());
         await app.getByRole("button", { name: "Cancel" }).click();
         await expect(app.getByRole("heading", { name: "Edit" })).toBeHidden();
         await expect(app.getByText("Methodology Draft", { exact: true })).toBeVisible();

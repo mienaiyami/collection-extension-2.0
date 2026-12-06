@@ -16,9 +16,8 @@ export const DIST_DIR = path.join(REPO_ROOT, "dist");
 export const OUTPUT_DIR = path.resolve(__dirname, "../../output");
 
 /**
- * Matches `body` sizing in `src/globals.css`:
- * - popup: fixed 450×600
- * - side panel: fills the window (`body.sidePanel`)
+ * Tour window sizes. These do not follow the extension popup width in `src/globals.css`.
+ * The side panel tour fills a fixed window (`body.sidePanel` fills the real panel).
  */
 export const APP_VIEWPORTS = {
     popup: { width: 450, height: 600 },

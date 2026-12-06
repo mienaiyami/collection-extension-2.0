@@ -154,6 +154,10 @@ We welcome contributions! Please see our [Contributing Guide](docs/contribute.md
 
 ## Screenshots & demos
 
+**Notes**
+
+![Notes walkthrough](github/notes-feature.gif)
+
 **v2.6.0**
 
 ![v2.6.0 feature walkthrough](github/v2.6.0-changelog.gif)

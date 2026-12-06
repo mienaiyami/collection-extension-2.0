@@ -72,7 +72,7 @@ const Collection = ({
                     <ContextMenuTrigger asChild>
                         <motion.div
                             className={`handle grid h-16 w-full grid-cols-[15%_60%_15%_10%] rounded-md border hover:bg-foreground/10 active:bg-foreground/20 data-[state=open]:bg-foreground/20 ${
-                                isSelected ? "ring-2 ring-purple-700 dark:ring-purple-400" : ""
+                                isSelected ? "row-selected" : ""
                             }`}
                             data-collection-id={item.id}
                             tabIndex={0}
@@ -145,9 +145,8 @@ const Collection = ({
                                     className="group flex h-full items-center justify-center focus:outline-none"
                                 >
                                     <div
-                                        className={`rounded-md border group-hover:border-foreground/20 ${
-                                            isSelected ? "bg-purple-700 dark:bg-purple-400" : ""
-                                        } ring-white group-focus:ring-2`}
+                                        data-checked={isSelected ? "true" : undefined}
+                                        className="row-check"
                                     >
                                         <input
                                             type="checkbox"

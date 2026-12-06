@@ -1,3 +1,4 @@
+import { getNoteFirstLine, getNotePlainText } from "@/features/collections/item/note-doc";
 import type {
     ActiveCollectionSearchSortBy,
     ActiveItemSearchSortBy,
@@ -59,8 +60,13 @@ export const normalizeSearchText = (search: string): string => search.trim().toL
 const titleMatches = (title: string, searchText: string): boolean =>
     title.toLowerCase().includes(searchText);
 
+const itemSortName = (item: CollectionItem): string =>
+    item.title.trim() || getNoteFirstLine(item.content);
+
 const itemMatchesSearch = (item: CollectionItem, searchText: string): boolean =>
-    titleMatches(item.title, searchText) || item.url.toLowerCase().includes(searchText);
+    titleMatches(item.title, searchText) ||
+    item.url.toLowerCase().includes(searchText) ||
+    getNotePlainText(item.content).toLowerCase().includes(searchText);
 
 export type CollectionMatchResult = {
     matches: boolean;
@@ -105,8 +111,8 @@ const applySortDir = (compare: number, sortDir: SortDir): number =>
     sortDir === "asc" ? compare : -compare;
 
 /**
- * Deep-search hits for the worker. Uses collection title and item title/url only,
- * so it does not walk timestamps the way {@link toCollectionOrderItem} does.
+ * Deep-search hits for the worker. Uses collection title and item title, URL, and note text.
+ * It does not walk timestamps the way {@link toCollectionOrderItem} does.
  */
 export const findDeepCollectionHits = (
     collections: Collection[],
@@ -179,7 +185,7 @@ const itemSorters: Record<
     ActiveItemSearchSortBy,
     (a: CollectionItem, b: CollectionItem) => number
 > = {
-    name: (a, b) => a.title.localeCompare(b.title),
+    name: (a, b) => itemSortName(a).localeCompare(itemSortName(b)),
     modified: (a, b) => a.orderUpdatedAt - b.orderUpdatedAt,
     date: (a, b) => a.createdAt - b.createdAt,
 };

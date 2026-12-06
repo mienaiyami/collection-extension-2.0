@@ -8,11 +8,14 @@ export const normalizeItemUrlKey = (url: string): string => url.trim();
  * IDs to delete so each URL remains once inside `items`.
  * `newest` / `oldest` use {@link CollectionItem.createdAt}.
  * On a timestamp tie, keeps the first occurrence in array order (important after
- * `unshift` adds — the new row stays when auto-deduping).
+ * `unshift` adds - the new row stays when auto-deduping).
+ * Rows that already have a note are not candidates, so dedupe cannot drop the note.
  */
 export const getDuplicateItemIdsToRemove = (items: CollectionItem[], keep: DedupeKeep): UUID[] => {
     const byUrl = new Map<string, CollectionItem[]>();
     for (const item of items) {
+        // a note stays even when another row has the same URL
+        if (item.content) continue;
         const key = normalizeItemUrlKey(item.url);
         if (!key) continue;
         const group = byUrl.get(key);

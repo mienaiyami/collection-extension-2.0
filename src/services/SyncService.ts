@@ -240,10 +240,17 @@ export class SyncService {
         }
         return null;
     }
+    /**
+     * Merges two item lists by id.
+     * When `firstWins`, an id on both sides keeps the first list's item. Otherwise it keeps the second.
+     * `orderUpdatedAt` is still the later of the two, and position rules are unchanged.
+     * The whole item is kept so an omitted note is not filled back in from the other side.
+     */
     static mergeCollectionItems(
         collectionItem1: CollectionItem[],
         collectionItem2: CollectionItem[],
-        deletedMap: Map<UUID, DeletedCollection>
+        deletedMap: Map<UUID, DeletedCollection>,
+        firstWins: boolean
     ): CollectionItem[] {
         const positionMap = new Map<UUID, number>();
         const itemMap = new Map<UUID, CollectionItem>();
@@ -268,9 +275,9 @@ export class SyncService {
             if (!existing) {
                 itemMap.set(item.id, item);
             } else {
+                const winner = firstWins ? existing : item;
                 itemMap.set(item.id, {
-                    ...existing,
-                    ...item,
+                    ...winner,
                     orderUpdatedAt: Math.max(existing.orderUpdatedAt, item.orderUpdatedAt),
                 });
             }
@@ -286,11 +293,18 @@ export class SyncService {
         deletedMap: Map<UUID, DeletedCollection>
     ): Collection {
         const orderUpdatedAt = Math.max(collection1.orderUpdatedAt, collection2.orderUpdatedAt);
-        if (collection1.updatedAt > collection2.updatedAt) {
+        const firstWins = collection1.updatedAt > collection2.updatedAt;
+        const items = this.mergeCollectionItems(
+            collection1.items,
+            collection2.items,
+            deletedMap,
+            firstWins
+        );
+        if (firstWins) {
             return {
                 ...collection2,
                 ...collection1,
-                items: this.mergeCollectionItems(collection1.items, collection2.items, deletedMap),
+                items,
                 updatedAt: collection1.updatedAt,
                 orderUpdatedAt,
             };
@@ -298,7 +312,7 @@ export class SyncService {
         return {
             ...collection1,
             ...collection2,
-            items: this.mergeCollectionItems(collection1.items, collection2.items, deletedMap),
+            items,
             updatedAt: collection2.updatedAt,
             orderUpdatedAt,
         };

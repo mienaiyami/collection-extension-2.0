@@ -1,3 +1,8 @@
+import {
+    getNotePlainText,
+    normalizeNoteColor,
+    noteDocSchema,
+} from "@/features/collections/item/note-doc";
 import browser from "webextension-polyfill";
 import { z } from "zod";
 
@@ -36,6 +41,7 @@ export const COPY_DATA_FORMAT = {
         new Date(args.data.createdAt).toISOString(),
     "{{dateUpdated}}": (args: CopyDataFormatArgs): string =>
         new Date(args.data.orderUpdatedAt).toISOString(),
+    "{{note}}": (args: CopyDataFormatArgs): string => getNotePlainText(args.data.content),
 } as const;
 Object.freeze(COPY_DATA_FORMAT);
 
@@ -50,22 +56,27 @@ export const formatCopyData = (
     collectionName: string
 ): string => {
     const pattern = format || "{{url}}";
-    const itemList = Array.isArray(copyItems) ? copyItems : [copyItems];
-    const lines = itemList.map((item, index) => {
-        let formatted = pattern;
-        for (const [token, render] of Object.entries(COPY_DATA_FORMAT)) {
-            formatted = formatted.replaceAll(
-                token,
-                render({
-                    data: item,
-                    i: Array.isArray(copyItems) ? index + 1 : undefined,
-                    total: Array.isArray(copyItems) ? itemList.length : undefined,
-                    collectionName,
-                })
-            );
-        }
-        return formatted;
-    });
+    const source = Array.isArray(copyItems) ? copyItems : [copyItems];
+    /*
+     * A format that does not ask for the note skips URL-less rows so a sticky
+     * does not become a blank line. Numbering follows the rows that are emitted.
+     * Tokens are replaced in one pass so a token written inside a field is not expanded again.
+     */
+    const itemList = pattern.includes("{{note}}")
+        ? source
+        : source.filter((item) => item.url !== "");
+    const lines = itemList.map((item, index) =>
+        pattern.replace(/\{\{(\w+)\}\}/g, (token) => {
+            const render = COPY_DATA_FORMAT[token as keyof typeof COPY_DATA_FORMAT];
+            if (!render) return token;
+            return render({
+                data: item,
+                i: Array.isArray(copyItems) ? index + 1 : undefined,
+                total: Array.isArray(copyItems) ? itemList.length : undefined,
+                collectionName,
+            });
+        })
+    );
     return Array.isArray(copyItems) ? lines.join("\n") : (lines[0] ?? "");
 };
 
@@ -110,6 +121,65 @@ export const getReaderProgressFromResponse_JSON = async <T = unknown>(
 };
 
 const systemUrlPattern = /^(about|chrome|edge|brave|opera|vivaldi|firefox):\/\//i;
+
+/**
+ * Scales a tab capture the same way a saved item thumbnail is stored.
+ * `sourceWidth` and `sourceHeight` are the tab's pixel size, used to crop the center.
+ */
+export const thumbnailFromCapture = async (
+    capture: string,
+    sourceWidth?: number,
+    sourceHeight?: number
+): Promise<string> => {
+    const canvas = new OffscreenCanvas(128, 128);
+    const width = sourceWidth || 128;
+    const height = sourceHeight || 128;
+    const ratio = width / height;
+    const ctx = canvas.getContext("2d");
+    const originalBlob = await fetch(capture).then((res) => res.blob());
+    const imageBitmap = await createImageBitmap(originalBlob);
+    ctx?.drawImage(
+        imageBitmap,
+        width / 2 - width / ratio / 2,
+        0,
+        width / ratio,
+        height,
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+    const blob = await canvas.convertToBlob({
+        type: "image/png",
+        quality: 0.85,
+    });
+    if (!blob) return "";
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+        reader.onerror = () => resolve("");
+        reader.readAsDataURL(blob);
+    });
+};
+
+/**
+ * Screenshot of the browser's active tab, scaled with {@link thumbnailFromCapture}.
+ * Skips browser-internal pages, which cannot be captured.
+ */
+export const screenshotActiveTabThumbnail = async (): Promise<string> => {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab?.id || (tab.url && systemUrlPattern.test(tab.url))) return "";
+    try {
+        const capture =
+            (await browser.tabs.captureTab?.(tab.id)) || (await browser.tabs.captureVisibleTab());
+        if (!capture) return tab.favIconUrl || "";
+        return (await thumbnailFromCapture(capture, tab.width, tab.height)) || tab.favIconUrl || "";
+    } catch (error) {
+        console.error(error);
+        return "";
+    }
+};
+
 export const getImgFromTab = async (tab: browser.Tabs.Tab): Promise<string> => {
     if (!tab.id || (tab.url && systemUrlPattern.test(tab.url))) return "";
     try {
@@ -135,38 +205,7 @@ export const getImgFromTab = async (tab: browser.Tabs.Tab): Promise<string> => {
 
         const capture =
             (await browser.tabs.captureTab?.(tab.id)) || (await browser.tabs.captureVisibleTab());
-        const canvas = new OffscreenCanvas(128, 128);
-        const w = tab.width || 128;
-        const h = tab.height || 128;
-        const ratio = w / h;
-        const ctx = canvas.getContext("2d");
-        const originalBlob = await fetch(capture).then((res) => res.blob());
-        const imageBitmap = await createImageBitmap(originalBlob);
-        ctx?.drawImage(
-            imageBitmap,
-            w / 2 - w / ratio / 2,
-            0,
-            w / ratio,
-            h,
-            0,
-            0,
-            canvas.width,
-            canvas.height
-        );
-        const blob = await canvas.convertToBlob({
-            type: "image/png",
-            quality: 0.85,
-        });
-        if (!blob) return tab.favIconUrl || "";
-        return new Promise((res) => {
-            const reader = new FileReader();
-            reader.onload = () => res(reader.result as string);
-            reader.onerror = (e) => {
-                console.error(e);
-                res(tab.favIconUrl || "");
-            };
-            reader.readAsDataURL(blob);
-        });
+        return (await thumbnailFromCapture(capture, tab.width, tab.height)) || tab.favIconUrl || "";
     } catch (error) {
         console.error(error);
         return "";
@@ -287,8 +326,12 @@ export const collectionItemSchema = z
         date: z.string().datetime().optional(),
         createdAt: z.number().optional(),
         orderUpdatedAt: z.number().optional(),
+        /* A bad note is dropped. Failing the item would reject the whole sync file. */
+        content: noteDocSchema.nullish().catch(undefined),
+        color: z.string().nullish().catch(undefined),
     })
     .transform((old) => {
+        const color = normalizeNoteColor(old.color);
         return {
             title: old.title,
             url: old.url,
@@ -296,6 +339,8 @@ export const collectionItemSchema = z
             id: old.id,
             createdAt: storedMillis(old.createdAt, old.date),
             orderUpdatedAt: storedMillis(old.orderUpdatedAt, old.date),
+            ...(old.content ? { content: old.content } : {}),
+            ...(color ? { color } : {}),
         };
     });
 export const collectionSchema = z

@@ -281,3 +281,7 @@ flowchart TD
   blockSync --> safe
   sameSet --> safe
 ```
+
+## Item notes
+
+An item may store optional `content` (a note document) and `color` (a row tint). Both are omitted when empty. Library version stays 2. Existing rows are not rewritten.

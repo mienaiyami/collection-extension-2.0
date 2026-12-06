@@ -1,3 +1,4 @@
+import type { ItemFieldSnapshot } from "@/features/collections/item/edit-item";
 import {
     SYNC_LIBRARY_NOT_UPDATED,
     SYNC_LIBRARY_VERSION_MISMATCH,
@@ -47,7 +48,7 @@ type CollectionOperationsContextType = {
     updateCollectionItem: (
         collectionId: UUID,
         itemId: UUID,
-        patch: Pick<CollectionItem, "title" | "url" | "img">
+        patch: ItemFieldSnapshot
     ) => CollectionOperationResponse<"UPDATE_COLLECTION_ITEM">;
     renameCollection: (
         id: UUID,
@@ -392,11 +393,7 @@ export const CollectionOperationsProvider: React.FC<{
     );
 
     const updateCollectionItem = useCallback(
-        async (
-            collectionId: UUID,
-            itemId: UUID,
-            patch: Pick<CollectionItem, "title" | "url" | "img">
-        ) => {
+        async (collectionId: UUID, itemId: UUID, patch: ItemFieldSnapshot) => {
             toast.dismiss();
             const response = await sendMessage({
                 type: "UPDATE_COLLECTION_ITEM",
@@ -406,6 +403,8 @@ export const CollectionOperationsProvider: React.FC<{
                     title: patch.title,
                     url: patch.url,
                     img: patch.img,
+                    content: patch.content,
+                    color: patch.color,
                 },
             });
 
@@ -429,6 +428,8 @@ export const CollectionOperationsProvider: React.FC<{
                                 title: response.data.previous.title,
                                 url: response.data.previous.url,
                                 img: response.data.previous.img,
+                                content: response.data.previous.content,
+                                color: response.data.previous.color,
                             },
                         });
                     },

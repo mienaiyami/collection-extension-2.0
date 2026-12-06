@@ -6,6 +6,8 @@
   "description": "Playwright package for extension demos and end-to-end tests. Not part of the extension bundle.",
   "scripts": {
     "tour:basic": "tsx src/tours/basic.ts",
+    "tour:item-notes": "tsx src/tours/item-notes.ts",
+    "tour:notes-feature": "tsx src/tours/notes-feature.ts",
     "tour:changelog-v2.6.0": "tsx src/tours/changelog-v2.6.0.ts",
     "e2e": "node ./node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts",
     "browsers": "playwright install chromium",

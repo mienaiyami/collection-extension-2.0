@@ -1,5 +1,9 @@
 ## unreleased
 
+![Notes walkthrough](github/notes-feature.gif)
+
+- feat: a collection item can carry a rich-text note ([#37](https://github.com/mienaiyami/collection-extension-2.0/issues/37)). Add it from the item menu, or start a note with no link from the toolbar. The note sits under the link and grows with its text, up to a cap, so a long list still only draws the rows on screen. Right-clicking the note opens the item menu and does not also open the editor. Dragging a row to reorder does not open the note.
+- feat: the note editor has headings, lists, tasks, bold, italic, underline, strike, code, quote, alignment, a horizontal line, text color, and highlight. A pasted or typed link can show the page title. Images can be uploaded, embedded from a link, resized, and aligned. The note background is optional: pick a color, or leave it on the normal background. Closing with unsaved edits asks before discarding them. Copy sends the note as rich text or markdown, and copy format accepts `{{note}}`. Item search and collection search ("Title + items") include the note text.
 - feat: store each collection in its own record, with a small index for the list, instead of one array of every collection and link. The list reads the index. A list longer than about 200 rows draws only the rows on screen, and drag-reorder is off there. Shorter lists, including links inside a collection, still drag to reorder. Opening or copying from the collection list runs in the background, so closing the popup does not cancel it.
 - feat: move existing collections to that storage in the background after an update, including on browser startup. The old array stays until the new records are checked. If it cannot be parsed, it stays in use.
 - feat: Google Drive sync still merges a file saved by an older version, then uploads it with a version number. A file stamped with a different version is left alone. The sync message says whether to update the extension on each device, or to open the extension again.
@@ -8,6 +12,8 @@
 - dev: `pnpm build` writes the Chromium background. `pnpm build:firefox` writes the Firefox event page, which is what `about:debugging` can load. `pnpm build:zip` is unchanged and is still what release uploads.
 
 ### For everyday use
+
+You can write a note on a saved link, or add a note that is only a reminder. The note is formatted text, with an optional color and images. Search finds words that exist only in a note.
 
 If you have a lot of saved links, the collection list should open and scroll faster. You do not have to open the extension for your collections to move over. That happens in the background, including the next time you start the browser, and your collections stay as they are until it finishes.
 

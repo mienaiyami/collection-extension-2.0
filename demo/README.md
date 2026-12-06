@@ -17,6 +17,7 @@ pnpm browsers
 | --- | --- | --- |
 | Short highlight | `pnpm tour:basic` | `output/.../basic/` |
 | Full v2.6.0 changelog | `pnpm tour:changelog-v2.6.0` | `output/.../changelog-v2.6.0/` |
+| Notes feature | `pnpm tour:notes-feature` | `output/.../notes-feature/` |
 
 ## Promote for README / CHANGELOG
 
@@ -31,6 +32,12 @@ $vf = "setpts=0.5*PTS,fps=8,scale=360:-1:flags=lanczos"
 
 ffmpeg -y -i $webm.FullName -vf "$vf,palettegen=stats_mode=diff:max_colors=128" -update 1 $palette
 ffmpeg -y -i $webm.FullName -i $palette -lavfi "$vf[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3" -loop 0 $gif
+Remove-Item $palette -Force
+
+$notes = Get-Item demo/output/video/notes-feature/*.webm | Select-Object -First 1
+$notesGif = "github/notes-feature.gif"
+ffmpeg -y -i $notes.FullName -vf "$vf,palettegen=stats_mode=diff:max_colors=128" -update 1 $palette
+ffmpeg -y -i $notes.FullName -i $palette -lavfi "$vf[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3" -loop 0 $notesGif
 Remove-Item $palette -Force
 ```
 
