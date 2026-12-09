@@ -1,4 +1,4 @@
-## unreleased
+## v2.7.0
 
 ![Notes walkthrough](github/notes-feature.gif)
 
@@ -8,6 +8,7 @@
 - feat: drag-reorder replaces the motion list with a simpler drag. It works on a list of any length, including a note. A long list only draws the rows on screen, and those rows can still be dragged into a new order.
 - feat: move existing collections to that storage in the background after an update, including on browser startup. The old array stays until the new records are checked. If it cannot be parsed, it stays in use.
 - feat: Google Drive sync still merges a file saved by an older version, then uploads it with a version number. A file stamped with a different version is left alone. The sync message says whether to update the extension on each device, or to open the extension again.
+- fix: Screenshot this page on Firefox says when the browser blocked the capture. From the sidebar that needs the extension allowed on all websites, or the extension opened from the toolbar button. Saving a tab still uses the site icon when the page itself cannot be captured.
 - dev: end-to-end tests for long lists, the storage move, and a mocked Google Drive sync live in the demo package, next to the tours.
 - dev: the release script can submit to Edge, uses Chrome Web Store API v2, and submits Chrome, Edge, and Firefox together. Automated tests cover this. A real release is still needed to confirm each store.
 - dev: `pnpm build` writes the Chromium background. `pnpm build:firefox` writes the Firefox event page, which is what `about:debugging` can load. `pnpm build:zip` is unchanged and is still what release uploads.
@@ -21,6 +22,8 @@ If you have a lot of saved links, the collection list should open and scroll fas
 Drag to reorder no longer uses the motion list. The new drag is simpler, and it works on a long list and on a note. A long list only draws the rows on screen. Select, open, copy, and delete still work. Closing the popup no longer cancels opening or copying a collection from the list.
 
 If you use Google Drive, a copy from an older version of the extension still syncs. If another device is on a different version, sync waits instead of mixing the two copies, and tells you what to do.
+
+On Firefox, Screenshot this page from the sidebar needs the extension allowed on all websites. If Firefox blocks it, the button says so. Saving a tab can still keep the site icon.
 
 ## v2.6.1 hotfix
 
