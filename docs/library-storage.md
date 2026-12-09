@@ -182,7 +182,7 @@ flowchart TD
 
 Title search filters the index in the page. Deep search sends the query to the worker, which scans link titles and URLs and returns ids. The scan runs after a short locked copy, so it does not hold the write queue for the whole scan.
 
-Lists at or under the reorder ceiling mount every row, including while search or a non-default sort has drag turned off. Longer lists mount the visible window, and drag-reorder stays off there. Shift-range selection uses the ordered ids, not which rows happen to be on screen.
+Every list mounts the visible window. A short list still mounts every row, because they all fit. Drag-reorder moves the saved id order, and it stays off while search is set or the sort is not the manual order. Shift-range selection uses the ordered ids, not which rows happen to be on screen.
 
 ## Opening links and copying
 

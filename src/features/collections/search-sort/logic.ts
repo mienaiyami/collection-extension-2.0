@@ -49,7 +49,7 @@ export const toCollectionOrderItem = (collection: Collection): CollectionOrderIt
 
 /**
  * Drag-reorder is only safe in the manual order. Disable while filtering or using a non-default sort
- * so Framer Reorder cannot persist a partial/visible-only order.
+ * so a drop cannot persist a partial visible order over the saved one.
  */
 export const canDragList = (searchText: string, sortBy: string): boolean =>
     !searchText && sortBy === "default";

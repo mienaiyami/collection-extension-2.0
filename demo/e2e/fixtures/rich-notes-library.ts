@@ -3,7 +3,7 @@ import { indexModifiedAt } from "../../src/lib/seed";
 /**
  * Library for the note editor spec.
  * "Rich shelf" holds a link with a formatted note, a tinted sticky, and a plain link.
- * "Big shelf" is past the reorder ceiling so it renders through the virtual list,
+ * "Big shelf" is long enough to window, so it renders through the virtual list,
  * with a note on every fifth row to check measured heights.
  */
 export const RICH_NOTES = {

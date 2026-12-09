@@ -10,7 +10,6 @@ import { AppWindow, Check } from "lucide-react";
 import { type CSSProperties, useMemo, useRef, useState } from "react";
 
 import { useCollectionOperations } from "@/hooks/useCollectionOperations";
-import { Reorder } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import EditCollectionItemDialog, { type ItemEditorTab } from "./EditCollectionItemDialog";
@@ -24,14 +23,10 @@ import {
 } from "./note-doc";
 
 type PropType = CollectionItem & {
-    /** True when this row is inside a reorder group. False in the virtual window. */
-    inReorderGroup: boolean;
     changeSelected: (id: UUID, checked: boolean) => void;
     isSelected: boolean;
     anySelected: boolean;
     onShiftPlusClick: (id: UUID) => void;
-    onDragEnd: () => void;
-    canDrag: boolean;
 };
 
 type ItemSelectProps = {
@@ -115,7 +110,6 @@ const CollectionItem = (props: PropType) => {
     const [imgLoaded, setImgLoaded] = useState(false);
     const [editOpen, setEditOpen] = useState(false);
     const [editTab, setEditTab] = useState<ItemEditorTab>("link");
-    const draggingRef = useRef(false);
     /**
      * True when the current pointer gesture is not a primary click (right-click / Ctrl-click menu).
      * Cleared on primary pointerdown so a later left click still opens the editor.
@@ -258,15 +252,13 @@ const CollectionItem = (props: PropType) => {
             className={`${NOTE_PREVIEW_BOUNDS} relative w-full cursor-pointer overflow-hidden rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
             onPointerDown={(event) => {
                 /*
-                 * a left press must not start a row drag. a right press has to reach the
-                 * menu trigger so the open menu dismisses and the browser menu does not also open
+                 * The press bubbles so the row can reorder, including when the note is the
+                 * whole row. mouseup stays here so a link row does not also open the URL.
                  */
-                if (event.button === 0) event.stopPropagation();
                 skipNoteClickRef.current = event.button !== 0 || event.ctrlKey || event.metaKey;
             }}
             onMouseDown={(event) => {
                 if (event.button === 1) event.preventDefault();
-                if (event.button === 0) event.stopPropagation();
             }}
             // the row opens its URL on mouseup, so the note area keeps that from firing
             onMouseUp={(event) => event.stopPropagation()}
@@ -278,14 +270,7 @@ const CollectionItem = (props: PropType) => {
                 event.stopPropagation();
                 const skip = skipNoteClickRef.current;
                 skipNoteClickRef.current = false;
-                // a reorder ends on this click; opening the editor would throw away the drop
-                if (
-                    draggingRef.current ||
-                    skip ||
-                    event.button !== 0 ||
-                    event.ctrlKey ||
-                    event.metaKey
-                ) {
+                if (skip || event.button !== 0 || event.ctrlKey || event.metaKey) {
                     return;
                 }
                 openEditor("note");
@@ -327,7 +312,6 @@ const CollectionItem = (props: PropType) => {
                             openStoredUrl("background-tab");
                         }
                         if (e.button === 0) {
-                            if (draggingRef.current) return;
                             // note preview already handled the click; avoid opening the editor twice
                             if (
                                 e.target instanceof Element &&
@@ -475,27 +459,7 @@ const CollectionItem = (props: PropType) => {
         </>
     );
 
-    if (!props.inReorderGroup) return frame;
-    return (
-        <Reorder.Item
-            value={props.id}
-            whileDrag={{ backdropFilter: "blur(4px)" }}
-            dragListener={props.canDrag && !props.anySelected}
-            onDragStart={() => {
-                draggingRef.current = true;
-            }}
-            onDragEnd={() => {
-                // the click that ends a drag is dispatched after this; keep the flag until it has passed
-                window.setTimeout(() => {
-                    draggingRef.current = false;
-                }, 0);
-                if (props.canDrag) props.onDragEnd();
-            }}
-            transition={{ duration: 0.2 }}
-        >
-            {frame}
-        </Reorder.Item>
-    );
+    return frame;
 };
 
 export default CollectionItem;

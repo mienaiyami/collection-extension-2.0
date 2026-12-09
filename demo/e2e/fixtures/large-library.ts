@@ -1,7 +1,7 @@
 import { indexModifiedAt } from "../../src/lib/seed";
 
 /**
- * Library big enough to pass the reorder ceiling, with duplicate titles,
+ * Library large enough that the collection list windows, with duplicate titles,
  * duplicate links, and one deep-search token that is not a collection title.
  * This is the end-to-end dataset. The demo tours keep their own small seed.
  */

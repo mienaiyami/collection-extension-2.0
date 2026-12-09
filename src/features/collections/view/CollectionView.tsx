@@ -24,15 +24,10 @@ import {
     applyRangeSelection,
     pruneSelectionToVisible,
 } from "@/features/collections/selection/range-select";
-import {
-    COLLECTION_ROW_ESTIMATE,
-    LIST_REORDER_CEILING,
-    VirtualRows,
-} from "@/features/collections/view/virtual-rows";
+import { COLLECTION_ROW_ESTIMATE, VirtualRows } from "@/features/collections/view/virtual-rows";
 import { useAppContext } from "@/features/layout/App";
 import { useAppSetting } from "@/hooks/appSetting-provider";
 import { useCollectionOperations } from "@/hooks/useCollectionOperations";
-import { Reorder } from "framer-motion";
 import { MoreHorizontal, Trash, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -47,15 +42,8 @@ const CollectionView = () => {
     const operations = useCollectionOperations();
     const { appSetting } = useAppSetting();
     const { t } = useTranslation();
-    const {
-        canDrag,
-        collectionOrder,
-        controlsProps,
-        search,
-        searchText,
-        setCollectionOrder,
-        visibleCollections,
-    } = useCollectionSearchSort(collectionIndex);
+    const { canDrag, controlsProps, search, searchText, setCollectionOrder, visibleCollections } =
+        useCollectionSearchSort(collectionIndex);
 
     const { requestOpenMany, openManyWarningDialog } = useOpenManyWarning();
     const { openForCollections, removeDuplicatesDialog } = useRemoveDuplicatesDialog();
@@ -76,8 +64,7 @@ const CollectionView = () => {
 
     const selectedEntries = collectionIndex.filter((entry) => selected.includes(entry.id));
     const selectedItemCount = selectedEntries.reduce((sum, entry) => sum + entry.itemLen, 0);
-    /* Reorder stays for every mounted row. Only long lists switch to the window. */
-    const mountEveryRow = visibleCollections.length <= LIST_REORDER_CEILING;
+    const windowDrag = canDrag && selected.length === 0;
 
     const changeSelected = (id: UUID, checked: boolean) => {
         setLastChanged({
@@ -174,7 +161,7 @@ const CollectionView = () => {
                     if (!open) setDeleteConfirmed(false);
                 }}
             >
-                <div className="grid min-h-full grid-rows-[auto_auto_1fr]">
+                <div className="flex h-full min-h-0 flex-col">
                     <SearchSortControls {...controlsProps} />
 
                     {selected.length === 0 ? (
@@ -283,87 +270,55 @@ const CollectionView = () => {
                     )}
 
                     {collectionIndex.length === 0 ? (
-                        <div className="h-full overflow-hidden overflow-y-auto p-2">
+                        <div className="h-full min-h-0 flex-1 overflow-y-auto p-2">
                             <p>{t("collections.noCollections")}</p>
                         </div>
                     ) : visibleCollections.length === 0 && searchText ? (
-                        <div className="h-full overflow-hidden overflow-y-auto p-2">
+                        <div className="h-full min-h-0 flex-1 overflow-y-auto p-2">
                             <p>{t("collections.noSearchResults", { query: search })}</p>
                         </div>
                     ) : (
                         <div
-                            className="h-full overflow-hidden overflow-y-auto p-2"
+                            className="flex-1 overflow-y-auto p-2"
+                            style={{ minHeight: "12rem" }}
                             ref={ref}
                             onScroll={(e) => {
                                 scrollPosRef.current = e.currentTarget.scrollTop;
                             }}
                         >
-                            {!mountEveryRow ? (
-                                <p className="px-1 pb-2 text-muted-foreground text-xs">
-                                    {t("collections.reorderOff", { count: LIST_REORDER_CEILING })}
-                                </p>
-                            ) : null}
-                            {mountEveryRow ? (
-                                <Reorder.Group
-                                    axis="y"
-                                    layoutScroll
-                                    values={visibleCollections}
-                                    onReorder={(newOrder) => {
-                                        if (canDrag) setCollectionOrder(newOrder);
-                                    }}
-                                    className="flex flex-col gap-2 p-1"
-                                >
-                                    {visibleCollections.map((collection) => (
+                            <div className="p-1">
+                                <VirtualRows
+                                    items={visibleCollections}
+                                    estimateSize={COLLECTION_ROW_ESTIMATE}
+                                    scrollRef={ref}
+                                    getKey={(collection) => collection.id}
+                                    onReorder={
+                                        windowDrag ? (next) => setCollectionOrder(next) : undefined
+                                    }
+                                    onDragEnd={
+                                        windowDrag
+                                            ? (next) => {
+                                                  setCollectionOrder(next);
+                                                  void operations.changeCollectionOrder(
+                                                      next.map((entry) => entry.id)
+                                                  );
+                                              }
+                                            : undefined
+                                    }
+                                    renderItem={(collection) => (
                                         <Collection
-                                            key={collection.id}
                                             item={collection}
-                                            inReorderGroup
-                                            canDrag={canDrag}
                                             isSelected={selected.includes(collection.id)}
-                                            anySelected={selected.length > 0}
                                             changeSelected={changeSelected}
                                             onShiftPlusClick={onShiftPlusClick}
                                             requestOpenMany={requestOpenMany}
                                             onRemoveDuplicates={(collectionId) =>
                                                 openForCollections([collectionId])
                                             }
-                                            onDragEnd={() => {
-                                                if (canDrag) {
-                                                    operations.changeCollectionOrder(
-                                                        collectionOrder.map((item) => item.id)
-                                                    );
-                                                }
-                                            }}
                                         />
-                                    ))}
-                                </Reorder.Group>
-                            ) : (
-                                // same inset as the reorder list, so crossing the ceiling does not shift rows
-                                <div className="p-1">
-                                    <VirtualRows
-                                        items={visibleCollections}
-                                        estimateSize={COLLECTION_ROW_ESTIMATE}
-                                        scrollRef={ref}
-                                        getKey={(collection) => collection.id}
-                                        renderItem={(collection) => (
-                                            <Collection
-                                                item={collection}
-                                                inReorderGroup={false}
-                                                canDrag={false}
-                                                isSelected={selected.includes(collection.id)}
-                                                anySelected={selected.length > 0}
-                                                changeSelected={changeSelected}
-                                                onShiftPlusClick={onShiftPlusClick}
-                                                requestOpenMany={requestOpenMany}
-                                                onRemoveDuplicates={(collectionId) =>
-                                                    openForCollections([collectionId])
-                                                }
-                                                onDragEnd={() => {}}
-                                            />
-                                        )}
-                                    />
-                                </div>
-                            )}
+                                    )}
+                                />
+                            </div>
                         </div>
                     )}
                 </div>

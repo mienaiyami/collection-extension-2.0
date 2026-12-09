@@ -20,9 +20,7 @@ import {
 import { useAppContext } from "@/features/layout/App";
 import { useAppSetting } from "@/hooks/appSetting-provider";
 import { useCollectionOperations } from "@/hooks/useCollectionOperations";
-import { Reorder, motion } from "framer-motion";
 import { Check, Plus } from "lucide-react";
-import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 /** Narrow row props for the collection list — no search-sort timestamps leak here. */
@@ -35,12 +33,7 @@ type CollectionRowItem = {
 
 type PropType = {
     item: CollectionRowItem;
-    /** True when this row is inside a reorder group. False in the virtual window. */
-    inReorderGroup: boolean;
-    onDragEnd: () => void;
-    canDrag: boolean;
     isSelected: boolean;
-    anySelected: boolean;
     changeSelected: (id: UUID, checked: boolean) => void;
     onShiftPlusClick: (id: UUID) => void;
     requestOpenMany: (urlCount: number, open: () => void) => void;
@@ -49,11 +42,7 @@ type PropType = {
 
 const Collection = ({
     item,
-    inReorderGroup,
-    onDragEnd,
-    canDrag,
     isSelected,
-    anySelected,
     changeSelected,
     onShiftPlusClick,
     requestOpenMany,
@@ -63,21 +52,20 @@ const Collection = ({
     const operations = useCollectionOperations();
     const { t } = useTranslation();
     const { appSetting } = useAppSetting();
-    const draggingRef = useRef(false);
 
     const frame = (
         <>
             <AlertDialog>
                 <ContextMenu>
                     <ContextMenuTrigger asChild>
-                        <motion.div
+                        <div
                             className={`handle grid h-16 w-full grid-cols-[15%_60%_15%_10%] rounded-md border hover:bg-foreground/10 active:bg-foreground/20 data-[state=open]:bg-foreground/20 ${
                                 isSelected ? "row-selected" : ""
                             }`}
                             data-collection-id={item.id}
                             tabIndex={0}
                             onClick={() => {
-                                !draggingRef.current && openCollection(item.id);
+                                openCollection(item.id);
                             }}
                             onKeyDown={(e) => {
                                 if ([" ", "Enter"].includes(e.key)) {
@@ -165,7 +153,7 @@ const Collection = ({
                                     </div>
                                 </label>
                             </div>
-                        </motion.div>
+                        </div>
                     </ContextMenuTrigger>
                     <ContextMenuContent
                         className="w-62"
@@ -256,24 +244,7 @@ const Collection = ({
         </>
     );
 
-    if (!inReorderGroup) return frame;
-    return (
-        <Reorder.Item
-            value={item}
-            whileDrag={{ backdropFilter: "blur(4px)" }}
-            dragListener={canDrag && !anySelected}
-            onDragStart={() => {
-                draggingRef.current = true;
-            }}
-            onDragEnd={() => {
-                draggingRef.current = false;
-                if (canDrag) onDragEnd();
-            }}
-            transition={{ duration: 0.2 }}
-        >
-            {frame}
-        </Reorder.Item>
-    );
+    return frame;
 };
 
 export default Collection;

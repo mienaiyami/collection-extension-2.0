@@ -167,9 +167,12 @@ const App = () => {
                     }}
                 >
                     <CollectionOperationsProvider>
-                        <div className="grid h-full w-full grid-rows-[65px_auto] border">
+                        {/* The list fills the panel under the top bar. Windowed rows do not stretch the page. */}
+                        <div className="flex h-full w-full flex-col border">
                             <TopBar />
-                            {inCollectionView ? <CollectionItemView /> : <CollectionView />}
+                            <div className="min-h-0 flex-1">
+                                {inCollectionView ? <CollectionItemView /> : <CollectionView />}
+                            </div>
                         </div>
                     </CollectionOperationsProvider>
                 </AppContext.Provider>
