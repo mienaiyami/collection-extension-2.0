@@ -7,8 +7,11 @@ import {
     CHROME_TOKEN_URL,
     EDGE_API,
     type ReleaseDeps,
+    type ReleaseSkips,
     assertReleaseEnv,
     hasEdgeCredentials,
+    needsChromiumZip,
+    parseReleaseSkips,
     publishChromeExtension,
     publishEdgeExtension,
     runRelease,
@@ -84,12 +87,14 @@ const makeDeps = (
         env?: NodeJS.ProcessEnv;
         stores?: StoreOverride;
         cwd?: string;
-    } & Partial<Pick<ReleaseDeps, "tagAndPush" | "buildFirefoxDist" | "signFirefoxAddon">> = {}
+    } & Partial<Pick<ReleaseDeps, "tagAndPush" | "buildFirefoxDist" | "signFirefoxAddon">> & {
+            skips?: ReleaseSkips;
+        } = {}
 ) => {
     const calls = { steps: [] as string[], logs: [] as string[], fetchUrls: [] as string[] };
-    const { env, stores, cwd, ...steps } = options;
+    const { env, stores, cwd, skips, ...steps } = options;
 
-    const deps: ReleaseDeps = {
+    const deps: ReleaseDeps & { skips?: ReleaseSkips } = {
         env: env ?? baseEnv,
         version: "2.6.1",
         cwd: cwd ?? makeCwd(),
@@ -111,6 +116,7 @@ const makeDeps = (
         signFirefoxAddon: async () => {
             calls.steps.push("firefox-sign");
         },
+        skips,
         ...steps,
     };
 
@@ -136,6 +142,50 @@ describe("assertReleaseEnv", () => {
         expect(() => assertReleaseEnv({ ...baseEnv, AMO_JWT_SECRET: undefined })).toThrow(
             /Firefox/
         );
+    });
+
+    it("does not require credentials for a skipped store", () => {
+        expect(() =>
+            assertReleaseEnv({}, { chrome: true, edge: true, firefox: true, tag: false })
+        ).not.toThrow();
+    });
+});
+
+describe("parseReleaseSkips", () => {
+    it("leaves every step on when no flags are passed", () => {
+        expect(parseReleaseSkips([])).toEqual({
+            chrome: false,
+            edge: false,
+            firefox: false,
+            tag: false,
+        });
+    });
+
+    it("turns on one skip per flag", () => {
+        expect(parseReleaseSkips(["-c", "-f", "-t"])).toEqual({
+            chrome: true,
+            edge: false,
+            firefox: true,
+            tag: true,
+        });
+    });
+
+    it("rejects an unknown flag", () => {
+        expect(() => parseReleaseSkips(["-x"])).toThrow(/Unknown release flag/);
+    });
+});
+
+describe("needsChromiumZip", () => {
+    const none = { chrome: false, edge: false, firefox: false, tag: false };
+
+    it("builds the zip when Chrome or a configured Edge store will upload", () => {
+        expect(needsChromiumZip(none, baseEnv)).toBe(true);
+        expect(needsChromiumZip({ ...none, chrome: true }, { ...baseEnv, ...edgeEnv })).toBe(true);
+    });
+
+    it("skips the zip when Chrome is skipped and Edge will not upload", () => {
+        expect(needsChromiumZip({ ...none, chrome: true, edge: true }, edgeEnv)).toBe(false);
+        expect(needsChromiumZip({ ...none, chrome: true }, baseEnv)).toBe(false);
     });
 });
 
@@ -493,6 +543,27 @@ describe("runRelease e2e", () => {
         });
 
         await expect(runRelease(deps)).rejects.toThrow("Release failed for: Chrome, Edge, Firefox");
+    });
+
+    it("does not build or submit a skipped store", async () => {
+        const { deps, calls } = makeDeps({
+            env: { ...baseEnv, ...edgeEnv },
+            skips: { chrome: true, edge: false, firefox: true, tag: true },
+        });
+
+        await runRelease(deps);
+
+        expect(calls.steps).toEqual([]);
+        expect(calls.fetchUrls).not.toContain(CHROME_TOKEN_URL);
+        expect(calls.fetchUrls).not.toContain(CHROME_UPLOAD_URL);
+        expect(calls.fetchUrls).toContain(`${EDGE_PRODUCT}/submissions`);
+        expect(calls.logs).toEqual(
+            expect.arrayContaining([
+                "Skipping tag (-t).",
+                "Skipping Chrome (-c).",
+                "Skipping Firefox (-f).",
+            ])
+        );
     });
 
     it("submits nothing when tagging fails", async () => {

@@ -46,20 +46,70 @@ type EdgeOperation = {
     errors?: unknown;
 };
 
-/** @throws {Error} When Chrome or Firefox credentials are missing */
-export const assertReleaseEnv = (env: NodeJS.ProcessEnv): void => {
-    const missingChrome = CHROME_ENV_KEYS.filter((key) => !env[key]);
-    if (missingChrome.length > 0) {
-        throw new Error(`Missing Chrome env variables: ${missingChrome.join(", ")}`);
+export type ReleaseSkips = {
+    chrome: boolean;
+    edge: boolean;
+    firefox: boolean;
+    tag: boolean;
+};
+
+/*
+ * -c Chrome, -e Edge, -f Firefox, -t the version tag.
+ * A skipped Firefox store skips its build. The Chromium zip is skipped when
+ * neither Chrome nor a configured Edge upload needs it.
+ */
+const SKIP_FLAGS: Record<string, keyof ReleaseSkips> = {
+    "-c": "chrome",
+    "-e": "edge",
+    "-f": "firefox",
+    "-t": "tag",
+};
+
+/**
+ * Which release steps to omit. See {@link SKIP_FLAGS}.
+ *
+ * @throws {Error} When an argument is not one of those flags
+ */
+export const parseReleaseSkips = (argv: string[]): ReleaseSkips => {
+    const skips: ReleaseSkips = { chrome: false, edge: false, firefox: false, tag: false };
+    for (const arg of argv) {
+        const key = SKIP_FLAGS[arg];
+        if (!key) throw new Error(`Unknown release flag: ${arg}`);
+        skips[key] = true;
     }
-    const missingFirefox = FIREFOX_ENV_KEYS.filter((key) => !env[key]);
-    if (missingFirefox.length > 0) {
-        throw new Error(`Missing Firefox env variables: ${missingFirefox.join(", ")}`);
-    }
+    return skips;
 };
 
 export const hasEdgeCredentials = (env: NodeJS.ProcessEnv): boolean =>
     EDGE_ENV_KEYS.every((key) => Boolean(env[key]));
+
+/**
+ * Chrome and Edge upload the Chromium zip. Firefox uses its own build.
+ * Edge without credentials is already omitted, so it does not need a zip.
+ */
+export const needsChromiumZip = (skips: ReleaseSkips, env: NodeJS.ProcessEnv): boolean =>
+    !skips.chrome || (!skips.edge && hasEdgeCredentials(env));
+
+/**
+ * @throws {Error} When a store that will be submitted is missing its credentials
+ */
+export const assertReleaseEnv = (
+    env: NodeJS.ProcessEnv,
+    skips: ReleaseSkips = { chrome: false, edge: false, firefox: false, tag: false }
+): void => {
+    if (!skips.chrome) {
+        const missingChrome = CHROME_ENV_KEYS.filter((key) => !env[key]);
+        if (missingChrome.length > 0) {
+            throw new Error(`Missing Chrome env variables: ${missingChrome.join(", ")}`);
+        }
+    }
+    if (!skips.firefox) {
+        const missingFirefox = FIREFOX_ENV_KEYS.filter((key) => !env[key]);
+        if (missingFirefox.length > 0) {
+            throw new Error(`Missing Firefox env variables: ${missingFirefox.join(", ")}`);
+        }
+    }
+};
 
 const readBuildZip = (deps: ReleaseDeps) =>
     fs.readFileSync(path.join(deps.cwd, "build.zip")) as BodyInit;
@@ -251,28 +301,40 @@ export const publishEdgeExtension = async (deps: ReleaseDeps): Promise<void> => 
 };
 
 /**
- * Tags the version, then submits to every store concurrently and reports each result.
- * Finishes once each store has accepted the submission; store review happens afterwards.
+ * Tags the version, then submits to every store that {@link ReleaseSkips} leaves on.
+ * A skipped Firefox store does not run its build or sign step. Finishes once each
+ * selected store has accepted the submission; store review happens afterwards.
  * Stores are independent: Chrome and Edge read `build.zip` while Firefox rebuilds
  * `dist/`, so one store failing must not block or abort the others.
  *
  * @throws {Error} After all stores settle, naming each store that failed
  */
-export const runRelease = async (deps: ReleaseDeps): Promise<void> => {
-    assertReleaseEnv(deps.env);
-    await deps.tagAndPush();
+export const runRelease = async (deps: ReleaseDeps & { skips?: ReleaseSkips }): Promise<void> => {
+    const skips = deps.skips ?? {
+        chrome: false,
+        edge: false,
+        firefox: false,
+        tag: false,
+    };
+    assertReleaseEnv(deps.env, skips);
+    if (skips.tag) deps.log("Skipping tag (-t).");
+    else await deps.tagAndPush();
 
-    const stores: [name: string, submit: () => Promise<void>][] = [
-        ["Chrome", () => publishChromeExtension(deps)],
-        ["Edge", () => publishEdgeExtension(deps)],
-        [
+    const stores: [name: string, submit: () => Promise<void>][] = [];
+    if (skips.chrome) deps.log("Skipping Chrome (-c).");
+    else stores.push(["Chrome", () => publishChromeExtension(deps)]);
+    if (skips.edge) deps.log("Skipping Edge (-e).");
+    else stores.push(["Edge", () => publishEdgeExtension(deps)]);
+    if (skips.firefox) deps.log("Skipping Firefox (-f).");
+    else {
+        stores.push([
             "Firefox",
             async () => {
                 await deps.buildFirefoxDist();
                 await deps.signFirefoxAddon();
             },
-        ],
-    ];
+        ]);
+    }
     const results = await Promise.allSettled(stores.map(([, submit]) => submit()));
 
     deps.log("--------------------");

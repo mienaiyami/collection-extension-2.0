@@ -8,20 +8,23 @@ Maintainer notes for shipping a version with `pnpm release` (`scripts/release/`)
 2. Bump `version` in `package.json` and commit.
 3. Ensure `.env` has all required keys (see below).
 4. Install tools: Node 18+, pnpm, global **`web-ext`** (`npm i -g web-ext`).
-5. Build is included in release: `pnpm release` → `pnpm build:zip` then `tsx scripts/release/index.ts`.
-6. Press Enter at the prompt to continue (any other input aborts).
+5. `pnpm release` builds only the packages the selected stores upload, then asks you to press Enter (any other input aborts).
+6. Retry a single store with skip flags, for example `pnpm release -- -f -e -t`. Pass `--` so pnpm forwards the flags.
+
+Skip flags: `-c` Chrome, `-e` Edge, `-f` Firefox, `-t` the version tag. `-f` does not run `pnpm build:firefox`. The Chromium zip is built only when Chrome will upload, or Edge will upload and its credentials are set.
 
 What the release script does:
 
-1. Annotated git tag `v{version}` + `git push --tags`
-2. Then, concurrently (one store failing does not stop the others; failures are listed at the end):
+1. Build `build.zip` when Chrome or Edge will upload it
+2. Annotated git tag `v{version}` + `git push --tags`, unless `-t`
+3. Then, concurrently (one store failing does not stop the others; failures are listed at the end):
    - Firefox: rebuild `dist/` with `pnpm build:firefox`, then `web-ext sign --approval-timeout=0` (submits without waiting for review)
    - Chrome (API v2): upload `build.zip`, wait for processing, submit for review
    - Edge: upload `build.zip`, wait for processing, submit, wait for validation (skipped unless `EDGE_*` env vars are set)
 
 The waits above cover only package processing and submission validation, which usually take seconds; each is capped at a few minutes. The script never waits for store review. It exits once every store has accepted the submission, and the new version goes live after review (hours for Chrome, up to several business days for Edge).
 
-If one store fails, fix it and publish that store from its dashboard. Re-running the script would also resubmit the stores that already succeeded, and they reject a version they already have.
+If one store fails, fix it and re-run with `-c`, `-e`, or `-f` for every store that already accepted this version, plus `-t` when `v{version}` already exists. A store rejects a version it already has.
 
 `build.zip` is Chromium-only (`background.service_worker`). Firefox gets a separate rebuild with `background.scripts` so Edge/Chrome validation stays happy.
 

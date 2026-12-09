@@ -4,7 +4,7 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import pkgJSON from "../../package.json";
-import { assertReleaseEnv, runRelease } from "./lib";
+import { assertReleaseEnv, needsChromiumZip, parseReleaseSkips, runRelease } from "./lib";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 dotenv.config({ path: path.join(ROOT, ".env") });
@@ -93,35 +93,51 @@ const signFirefoxAddon = (): Promise<void> => {
     );
 };
 
-assertReleaseEnv(process.env);
+const skips = parseReleaseSkips(process.argv.slice(2));
+assertReleaseEnv(process.env, skips);
+
+/**
+ * Chromium zip for Chrome and Edge. Firefox builds later, and only when that
+ * store is selected, because its dist replaces this one.
+ */
+const buildChromiumZip = (): Promise<void> => {
+    log("Building Chromium zip...");
+    return runCommand("chromium zip", "pnpm", ["run", "build:zip"], { cwd: ROOT });
+};
 
 const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
 });
 
-rl.question(
-    "\x1b[91mMake sure to edit and commit package.json with version change before starting.\x1b[0m",
-    async (answer) => {
-        try {
-            if (answer === "") {
-                await runRelease({
-                    env: process.env,
-                    version: pkgJSON.version,
-                    cwd: ROOT,
-                    fetch,
-                    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-                    log,
-                    tagAndPush,
-                    buildFirefoxDist,
-                    signFirefoxAddon,
-                });
-            }
-        } catch (e) {
-            console.error("\x1b[91mRelease failed:", e, "\x1b[0m");
-            process.exit(1);
-        } finally {
-            rl.close();
-        }
-    }
-);
+const release = async () => {
+    if (needsChromiumZip(skips, process.env)) await buildChromiumZip();
+    const answer = await new Promise<string>((resolve) => {
+        rl.question(
+            "\x1b[91mMake sure to edit and commit package.json with version change before starting.\x1b[0m",
+            resolve
+        );
+    });
+    if (answer !== "") return;
+    await runRelease({
+        env: process.env,
+        version: pkgJSON.version,
+        cwd: ROOT,
+        fetch,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        log,
+        tagAndPush,
+        buildFirefoxDist,
+        signFirefoxAddon,
+        skips,
+    });
+};
+
+release()
+    .catch((error) => {
+        console.error("\x1b[91mRelease failed:", error, "\x1b[0m");
+        process.exitCode = 1;
+    })
+    .finally(() => {
+        rl.close();
+    });
