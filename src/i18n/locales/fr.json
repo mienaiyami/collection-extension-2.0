@@ -284,6 +284,7 @@
         "noteImageInvalid": "Une image de la note a un lien non pris en charge",
         "discardItemChanges": "Abandonner les modifications non enregistrées ?",
         "screenshotFailed": "Impossible de capturer la page actuelle",
+        "screenshotFailedFirefox": "Firefox a bloqué cette capture. Autorisez l'extension à accéder à tous les sites web dans ses permissions, ou ouvrez-la depuis le bouton de la barre d'outils.",
         "copiedNote": "Note copiée",
         "copyNoteFailed": "Impossible de copier la note",
         "removedOlderDuplicates": "{{count}} doublon(s) plus ancien(s) supprimé(s)",

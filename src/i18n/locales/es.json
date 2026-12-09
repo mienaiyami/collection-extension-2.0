@@ -284,6 +284,7 @@
         "noteImageInvalid": "Una imagen de la nota tiene un enlace no compatible",
         "discardItemChanges": "¿Descartar los cambios sin guardar?",
         "screenshotFailed": "No se pudo capturar la página actual",
+        "screenshotFailedFirefox": "Firefox bloqueó esta captura. Permite que la extensión acceda a todos los sitios web en sus permisos, o ábrela desde el botón de la barra de herramientas.",
         "copiedNote": "Nota copiada",
         "copyNoteFailed": "No se pudo copiar la nota",
         "removedOlderDuplicates": "Removed {{count}} older duplicate(s)",

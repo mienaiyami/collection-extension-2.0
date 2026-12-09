@@ -284,6 +284,7 @@
         "noteImageInvalid": "An image in the note has an unsupported link",
         "discardItemChanges": "Discard unsaved changes?",
         "screenshotFailed": "Could not capture the current page",
+        "screenshotFailedFirefox": "Firefox blocked this screenshot. Allow the extension to access all websites in its permissions, or open it from the toolbar button.",
         "copiedNote": "Note copied",
         "copyNoteFailed": "Could not copy the note",
         "removedOlderDuplicates": "Removed {{count}} older duplicate(s)",

@@ -151,11 +151,11 @@ const EditCollectionItemDialog = ({
         setCapturing(true);
         const shot = await screenshotActiveTabThumbnail();
         setCapturing(false);
-        if (!shot) {
-            toast.error(t("messages.screenshotFailed"));
+        if (!shot.ok) {
+            toast.error(t(shot.messageKey));
             return;
         }
-        setImg(shot);
+        setImg(shot.image);
         setPreviewFailed(false);
     };
 

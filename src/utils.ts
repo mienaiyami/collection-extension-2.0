@@ -163,23 +163,83 @@ export const thumbnailFromCapture = async (
 };
 
 /**
- * Screenshot of the browser's active tab, scaled with {@link thumbnailFromCapture}.
- * Skips browser-internal pages, which cannot be captured.
+ * Visible-tab capture of the tab that is showing, or an empty string when `tab` is not that tab.
+ * The window id keeps the capture on the browser window when the caller is a popup.
+ *
+ * @throws When the visible-tab API rejects.
  */
-export const screenshotActiveTabThumbnail = async (): Promise<string> => {
+const captureShowingTab = async (tab: browser.Tabs.Tab): Promise<string> => {
+    if (!tab.active) return "";
+    const visible =
+        tab.windowId == null
+            ? await browser.tabs.captureVisibleTab()
+            : await browser.tabs.captureVisibleTab(tab.windowId);
+    return visible || "";
+};
+
+/**
+ * Data URL of one tab's visible pixels, or an empty string when an inactive tab
+ * has no tab-id capture API. An active tab uses the visible-tab API, which the
+ * temporary active-tab grant allows. An inactive tab uses the tab-id API so a
+ * background tab is not replaced by whichever tab is showing.
+ *
+ * @throws When the capture API for the tab rejects.
+ */
+export const captureTabImage = async (tab: browser.Tabs.Tab): Promise<string> => {
+    if (tab.active) return captureShowingTab(tab);
+    if (tab.id == null || typeof browser.tabs.captureTab !== "function") return "";
+    return (await browser.tabs.captureTab(tab.id)) || "";
+};
+
+type ScreenshotMessageKey = "messages.screenshotFailed" | "messages.screenshotFailedFirefox";
+
+/**
+ * i18n key for a refused explicit screenshot.
+ * Firefox permission errors use a message that names the missing site access.
+ */
+export const screenshotFailureMessageKey = (error: unknown): ScreenshotMessageKey => {
+    const message = error instanceof Error ? error.message : String(error);
+    /*
+     * Firefox uses these errors when the click did not grant tab access and the
+     * host permission is not granted. Other failures stay on the generic message.
+     */
+    if (
+        message.includes("Missing activeTab permission") ||
+        message.includes("Missing host permission")
+    ) {
+        return "messages.screenshotFailedFirefox";
+    }
+    return "messages.screenshotFailed";
+};
+
+/**
+ * Explicit screenshot of the active tab, scaled with {@link thumbnailFromCapture}.
+ * Browser-internal pages and a refused capture return a message key. The tab
+ * favicon is not used here.
+ */
+export const screenshotActiveTabThumbnail = async (): Promise<
+    { ok: true; image: string } | { ok: false; messageKey: ScreenshotMessageKey }
+> => {
     const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-    if (!tab?.id || (tab.url && systemUrlPattern.test(tab.url))) return "";
+    if (!tab?.id || (tab.url && systemUrlPattern.test(tab.url))) {
+        return { ok: false, messageKey: "messages.screenshotFailed" };
+    }
     try {
-        const capture =
-            (await browser.tabs.captureTab?.(tab.id)) || (await browser.tabs.captureVisibleTab());
-        if (!capture) return tab.favIconUrl || "";
-        return (await thumbnailFromCapture(capture, tab.width, tab.height)) || tab.favIconUrl || "";
+        const capture = await captureTabImage(tab);
+        const image = capture ? await thumbnailFromCapture(capture, tab.width, tab.height) : "";
+        if (!image) return { ok: false, messageKey: "messages.screenshotFailed" };
+        return { ok: true, image };
     } catch (error) {
         console.error(error);
-        return "";
+        return { ok: false, messageKey: screenshotFailureMessageKey(error) };
     }
 };
 
+/**
+ * Image for a saved item. Prefers a social preview published by the page,
+ * then a scaled capture from {@link captureTabImage}, then the tab favicon.
+ * Browser-internal pages return an empty string.
+ */
 export const getImgFromTab = async (tab: browser.Tabs.Tab): Promise<string> => {
     if (!tab.id || (tab.url && systemUrlPattern.test(tab.url))) return "";
     try {
@@ -201,14 +261,12 @@ export const getImgFromTab = async (tab: browser.Tabs.Tab): Promise<string> => {
             },
         });
         if (result[0]?.result) return result[0].result as string;
-        if (!browser.tabs.captureTab && !tab.active) return tab.favIconUrl || "";
-
-        const capture =
-            (await browser.tabs.captureTab?.(tab.id)) || (await browser.tabs.captureVisibleTab());
+        const capture = await captureTabImage(tab);
+        if (!capture) return tab.favIconUrl || "";
         return (await thumbnailFromCapture(capture, tab.width, tab.height)) || tab.favIconUrl || "";
     } catch (error) {
         console.error(error);
-        return "";
+        return tab.favIconUrl || "";
     }
 };
 
